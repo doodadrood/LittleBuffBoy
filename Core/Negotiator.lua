@@ -431,6 +431,24 @@ local function solvePaladins(roster, capabilitiesByCaster, assignments, options)
 			end
 		end
 	end
+
+	-- Oath of Light: 1-hour tank healing buff (auto-assign to tanks unless TANK role buff is already assigned)
+	local oathCasters = sortCastersForFamily(filterKnowsFamily(paladins, "OATH_OF_LIGHT"), "OATH_OF_LIGHT")
+	if #oathCasters > 0 then
+		local tankRoleEntry = assignments.GetRoleBuff and assignments:GetRoleBuff("OATH_OF_LIGHT", "TANK")
+		if not (tankRoleEntry and (tankRoleEntry.locked or tankRoleEntry.caster)) then
+			local targets = {}
+			for _, m in ipairs(roster) do
+				if m.role == "TANK" or m.isMainTank then
+					table_insert(targets, m)
+				end
+			end
+			for idx, target in ipairs(targets) do
+				local caster = oathCasters[((idx - 1) % #oathCasters) + 1]
+				assignTargetIfUnlocked(assignments, "OATH_OF_LIGHT", target.name, caster.name, preserveExisting)
+			end
+		end
+	end
 end
 
 -- 5. Shamans: non-overlapping 4-totem sets per party (Melee vs Caster party role)

@@ -415,7 +415,7 @@ function Scanner:ApplyOptimisticCast(sid, sName, hintUnit, hintTargetName)
 	-- Buff family cast (single or group)
 	local fam = Catalog.GetFamily(famID)
 	local isGroup = isGroupSpellForFamily(fam, sid, sName)
-	local dur = isGroup and 1800 or ((fam and fam.class == "PALADIN") and 600 or (famID == "BATTLE_SHOUT" and 120 or 1800))
+	local dur = isGroup and (fam and fam.groupDuration or 1800) or (fam and fam.defaultDuration or 1800)
 	local exp = now + dur
 
 	-- Resolve intended target member from hint -> pendingCast -> lastAttempt -> player

@@ -450,6 +450,19 @@ Catalog.BUFF_FAMILIES = {
 			weightPerRank = 25,
 		},
 	},
+	OATH_OF_LIGHT = {
+		id = "OATH_OF_LIGHT",
+		class = "PALADIN",
+		name = "Oath of Light",
+		shortName = "Oath",
+		icon = 135959, -- Spell_Holy_PowerInfusion (overridden by live spellbook icon when known)
+		scope = "TARGET",
+		targetFilter = "TANK",
+		defaultDuration = 3600,
+		discoverByName = true,
+		singleRanks = {},
+		auraNames = { "Oath of Light" },
+	},
 
 	-- WARLOCK
 	SOULSTONE = {
@@ -585,12 +598,13 @@ Catalog.FAMILY_ORDER = {
 	"FORTITUDE", "SPIRIT", "SHADOW_PROT", "FEAR_WARD",
 	"INTELLECT", "DAMPEN_MAGIC", "AMPLIFY_MAGIC",
 	"MOTW", "THORNS",
-	"BOW", "BOM", "BOK", "BOSALV", "BOL", "BOSANC",
+	"BOW", "BOM", "BOK", "BOSALV", "BOL", "BOSANC", "OATH_OF_LIGHT",
 	"SOULSTONE", "BLOOD_PACT", "DETECT_INVIS", "UNENDING_BREATH",
 	"BATTLE_SHOUT",
 }
 
 Catalog.TARGET_FAMILY_ORDER = {
+	"OATH_OF_LIGHT",
 	"THORNS",
 	"FEAR_WARD",
 	"SOULSTONE",
@@ -1025,6 +1039,8 @@ function Catalog.MatchesUnitFilter(family, unitInfo)
 		return true
 	elseif filter == "MANA" then
 		return Catalog.ClassUsesMana(unitInfo.class)
+	elseif filter == "TANK" then
+		return unitInfo.role == "TANK" or unitInfo.isMainTank == true
 	elseif filter == "TANK_MELEE" then
 		if unitInfo.role == "TANK" then
 			return true

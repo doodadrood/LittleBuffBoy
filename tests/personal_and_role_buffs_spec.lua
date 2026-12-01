@@ -329,4 +329,50 @@ describe("All-Class Personal Self-Buffs & Role-Based Target Buffs", function()
 		local tpMenu = LBB.MatrixFrame:BuildTargetPlayersMenu("AMPLIFY_MAGIC", { "Jaina" })
 		assert.is_true(#tpMenu >= 3)
 	end)
+
+	it("discovers Paladin Oath of Light dynamically and tracks 1-hour tank buff via Negotiator and TANK role", function()
+		local env = Mock.New()
+		env:SetUnit("player", { name = "Uther", class = "PALADIN", subgroup = 1, role = "HEALER" })
+		env:SetUnit("raid1", { name = "Uther", class = "PALADIN", subgroup = 1, role = "HEALER" })
+		env:SetUnit("raid2", { name = "Shieldwall", class = "WARRIOR", subgroup = 1, role = "TANK" })
+		env:SetUnit("raid3", { name = "Aegis", class = "PALADIN", subgroup = 2, role = "NONE", raidRole = "MAINTANK" })
+		env:SetUnit("raid4", { name = "Jaina", class = "MAGE", subgroup = 2, role = "DAMAGER" })
+		env:SetGroup("RAID", { "raid1", "raid2", "raid3", "raid4" })
+
+		env:SetKnownSpell(25898, "Greater Blessing of Kings", 135993)
+		env:SetKnownSpell(20217, "Blessing of Kings", 135995)
+		env:SetKnownSpell(1319999, "Oath of Light", 135959)
+
+		env:Install()
+		local LBB = env:LoadFullAddon()
+		LBB:Bootstrap()
+		LBB:OnEvent("ADDON_LOADED", "LittleBuffBoy")
+		LBB:OnEvent("PLAYER_LOGIN")
+		LBB:OnEvent("PLAYER_ENTERING_WORLD")
+
+		-- Dynamically discovered Oath of Light by name with 1-hour duration
+		local vec = LBB.Capabilities.playerVector
+		assert.is_not_nil(vec.buffs.OATH_OF_LIGHT)
+		assert.is_true(vec.buffs.OATH_OF_LIGHT.known)
+		assert.are.equal(1319999, vec.buffs.OATH_OF_LIGHT.bestSingleID)
+		assert.are.equal(3600, LBB.Catalog.BUFF_FAMILIES.OATH_OF_LIGHT.defaultDuration)
+
+		-- Negotiator auto-assigns Oath of Light to both tanks, not the Mage
+		local oathEval = LBB.BuffStrip.lastEvals["TARGET:OATH_OF_LIGHT"]
+		assert.is_not_nil(oathEval)
+		assert.are.equal(2, oathEval.totalEligible)
+		assert.are.equal(2, oathEval.missingCount)
+		assert.is_not_nil(LBB.Assignments:GetTargetBuff("OATH_OF_LIGHT", "Shieldwall"))
+		assert.is_not_nil(LBB.Assignments:GetTargetBuff("OATH_OF_LIGHT", "Aegis"))
+		assert.is_nil(LBB.Assignments:GetTargetBuff("OATH_OF_LIGHT", "Jaina"))
+
+		-- Role-scoped TANK assignment also tracks both LFG Tank and Raid Main Tank
+		LBB.Assignments:ClearAll(false, false)
+		LBB.Assignments:SetRoleBuff("OATH_OF_LIGHT", "TANK", "Uther", true)
+		LBB:RefreshUI()
+		local roleEval = LBB.BuffStrip.lastEvals["TARGET:OATH_OF_LIGHT"]
+		assert.is_not_nil(roleEval)
+		assert.are.equal(2, roleEval.totalEligible)
+		assert.are.equal(2, roleEval.missingCount)
+	end)
 end)

@@ -128,6 +128,51 @@ local function findBestKnownRank(ranks, pending)
 	return nil
 end
 
+local function findKnownSpellByName(spellName)
+	local Compat = LBB.Compat
+	if not spellName or spellName == "" then
+		return nil
+	end
+	local info = Compat.GetSpellInfo(spellName)
+	if info and info.spellID and info.spellID > 0 and Compat.IsSpellKnown(info.spellID) then
+		return {
+			spellID = info.spellID,
+			rank = 1,
+			name = info.name or spellName,
+			iconID = info.iconID,
+		}
+	end
+	if _G.C_SpellBook and _G.C_SpellBook.GetNumSpellBookSkillLines and _G.C_SpellBook.GetSpellBookSkillLineInfo and _G.C_SpellBook.GetSpellBookItemInfo then
+		local bank = (_G.Enum and _G.Enum.SpellBookSpellBank and _G.Enum.SpellBookSpellBank.Player) or 0
+		local numLines = Compat.SafeCall(_G.C_SpellBook.GetNumSpellBookSkillLines, 0)
+		local best = nil
+		for lineIdx = 1, numLines do
+			local lineInfo = Compat.SafeCall(_G.C_SpellBook.GetSpellBookSkillLineInfo, nil, lineIdx)
+			if type(lineInfo) == "table" and lineInfo.itemIndexOffset and lineInfo.numSpellBookItems then
+				local offset = lineInfo.itemIndexOffset
+				for slot = offset + 1, offset + lineInfo.numSpellBookItems do
+					local itemInfo = Compat.SafeCall(_G.C_SpellBook.GetSpellBookItemInfo, nil, slot, bank)
+					if type(itemInfo) == "table" and itemInfo.spellID and itemInfo.spellID > 0 then
+						local sInfo = Compat.GetSpellInfo(itemInfo.spellID)
+						if sInfo and sInfo.name == spellName then
+							best = {
+								spellID = itemInfo.spellID,
+								rank = 1,
+								name = sInfo.name,
+								iconID = sInfo.iconID,
+							}
+						end
+					end
+				end
+			end
+		end
+		if best then
+			return best
+		end
+	end
+	return nil
+end
+
 function Capabilities:ClassifyTracking(name)
 	local Catalog = LBB.Catalog
 	if not name then
@@ -217,6 +262,14 @@ function Capabilities:ScanPlayer()
 		if fam then
 			local single = findBestKnownRank(fam.singleRanks, self.pendingSpellLoads)
 			local group = findBestKnownRank(fam.groupRanks, self.pendingSpellLoads)
+			if not single and fam.discoverByName then
+				single = findKnownSpellByName(fam.name)
+				if single and single.spellID then
+					fam.allSpellIDs = fam.allSpellIDs or {}
+					fam.allSpellIDs[single.spellID] = true
+					Catalog.SPELL_ID_TO_FAMILY[single.spellID] = famID
+				end
+			end
 			if single or group then
 				local talentRank = 0
 				local weightPerRank = 0
