@@ -130,6 +130,21 @@ local function unitCacheKey(unit, unitInfo)
 	return guid or unit
 end
 
+local function isMemberLiveAndOnline(m)
+	if not m then
+		return false
+	end
+	local unit = m.unit
+	if unit and LBB.Compat.UnitExists(unit) then
+		local online = LBB.Compat.UnitIsConnected(unit)
+		local alive = not LBB.Compat.UnitIsDeadOrGhost(unit)
+		m.online = online
+		m.alive = alive
+		return online and alive
+	end
+	return (m.online ~= false) and (m.alive ~= false)
+end
+
 local function matchConsumable(aura)
 	local Catalog = LBB.Catalog
 	for _, cid in ipairs(Catalog.CONSUMABLE_ORDER) do
@@ -404,7 +419,7 @@ function Scanner:ApplyOptimisticCast(sid, sName, hintUnit, hintTargetName)
 		pCache.totems[totemID] = true
 		local mySub = (playerMember and playerMember.subgroup) or 1
 		for _, m in ipairs(roster) do
-			if (m.subgroup or 1) == mySub and m.online and m.alive then
+			if (m.subgroup or 1) == mySub and isMemberLiveAndOnline(m) then
 				local c = self:EnsureUnitCache(m.unit, m)
 				c.totems[totemID] = true
 			end
@@ -468,7 +483,7 @@ function Scanner:ApplyOptimisticCast(sid, sName, hintUnit, hintTargetName)
 		applyFamilyToUnit("player", playerMember)
 		local mySub = (playerMember and playerMember.subgroup) or 1
 		for _, m in ipairs(roster) do
-			if (m.subgroup or 1) == mySub and m.online and m.alive then
+			if (m.subgroup or 1) == mySub and isMemberLiveAndOnline(m) then
 				applyFamilyToUnit(m.unit, m)
 			end
 		end
@@ -477,7 +492,7 @@ function Scanner:ApplyOptimisticCast(sid, sName, hintUnit, hintTargetName)
 		local tSub = (targetMember and targetMember.subgroup) or 1
 		local appliedAny = false
 		for _, m in ipairs(roster) do
-			if m.online and m.alive then
+			if isMemberLiveAndOnline(m) then
 				if (fam.scope == "CLASS" and tClass and m.class == tClass)
 					or (fam.scope ~= "CLASS" and (m.subgroup or 1) == tSub and Catalog.MatchesUnitFilter(fam, m)) then
 					applyFamilyToUnit(m.unit, m)
@@ -1071,10 +1086,14 @@ function Scanner:EvaluateDuty(duty, roster, options)
 
 	for _, m in ipairs(targets) do
 		local unit = m.unit
-		if unit and Compat.UnitExists(unit) and Compat.UnitIsDeadOrGhost(unit) then
-			self:ScanUnit(unit, m)
-		elseif unit and m.online and m.alive and Compat.IsUnitBuffable(unit) then
-			local scan = self:ScanUnit(unit, m)
+		if unit and Compat.UnitExists(unit) then
+			local isDead = Compat.UnitIsDeadOrGhost(unit)
+			m.alive = not isDead
+			m.online = Compat.UnitIsConnected(unit)
+			if isDead then
+				self:ScanUnit(unit, m)
+			elseif Compat.IsUnitBuffable(unit) then
+				local scan = self:ScanUnit(unit, m)
 			if not scan.unbuffable then
 				totalEligible = totalEligible + 1
 
@@ -1185,6 +1204,7 @@ function Scanner:EvaluateDuty(duty, roster, options)
 					end
 
 					table_insert(candidates, targetEntry)
+				end
 				end
 			end
 		end
@@ -1690,7 +1710,7 @@ function Scanner:BuildReadinessReport(roster, assignments)
 
 	-- Scan consumables for roster
 	for _, m in ipairs(roster) do
-		if m.unit and m.online and m.alive and Compat.UnitExists(m.unit) then
+		if m.unit and Compat.UnitExists(m.unit) and isMemberLiveAndOnline(m) then
 			local scan = self:ScanUnit(m.unit, m)
 			local cState = {
 				WELL_FED = scan.consumables.WELL_FED ~= nil,

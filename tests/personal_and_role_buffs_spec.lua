@@ -375,4 +375,81 @@ describe("All-Class Personal Self-Buffs & Role-Based Target Buffs", function()
 		assert.are.equal(2, roleEval.totalEligible)
 		assert.are.equal(2, roleEval.missingCount)
 	end)
+
+	it("resumes tracking personal self-buffs after death and revive without requiring /reload", function()
+		local env = Mock.New()
+		env:SetUnit("player", {
+			name = "Aeliana",
+			class = "PRIEST",
+			subgroup = 1,
+			role = "DAMAGER",
+			auras = {
+				{ name = "Inner Fire", spellId = 10952, duration = 600, expirationTime = 1600 },
+				{ name = "Shadowform", spellId = 15473, duration = 0, expirationTime = 0 },
+			},
+		})
+		env:SetGroup("SOLO", {})
+		env:SetKnownSpell(10952, "Inner Fire", 135926)
+		env:SetKnownSpell(15473, "Shadowform", 136200)
+
+		env:Install()
+		local LBB = env:LoadFullAddon()
+		LBB:Bootstrap()
+		LBB:OnEvent("ADDON_LOADED", "LittleBuffBoy")
+		LBB:OnEvent("PLAYER_LOGIN")
+		LBB:OnEvent("PLAYER_ENTERING_WORLD")
+
+		local vec = LBB.Capabilities:GetPlayerVector()
+		LBB.Assignments:SetPersonalToggle("PRIEST_INNER_FIRE", true, vec.personal.PRIEST_INNER_FIRE.list[1])
+		LBB.Assignments:SetPersonalToggle("PRIEST_SHADOWFORM", true, vec.personal.PRIEST_SHADOWFORM.list[1])
+		LBB:RefreshUI()
+
+		assert.are.equal(1, LBB.BuffStrip.lastEvals["SELF:PRIEST_INNER_FIRE"].totalEligible)
+		assert.are.equal(0, LBB.BuffStrip.lastEvals["SELF:PRIEST_INNER_FIRE"].missingCount)
+
+		-- Player dies and releases spirit (auras wiped, PLAYER_DEAD + PLAYER_ENTERING_WORLD while ghost sets m.alive = false)
+		env.state.units["player"].dead = true
+		env.state.units["player"].auras = {}
+		LBB:OnEvent("PLAYER_DEAD")
+		LBB:OnEvent("PLAYER_ENTERING_WORLD")
+
+		-- Roster entry reflects dead state, and personal buff tiles remain present on the strip
+		assert.is_false(LBB.Assignments.rosterByUnit["player"].alive)
+		assert.is_not_nil(LBB.BuffStrip.lastEvals["SELF:PRIEST_INNER_FIRE"])
+		assert.is_not_nil(LBB.BuffStrip.lastEvals["SELF:PRIEST_SHADOWFORM"])
+
+		-- Player resurrects (PLAYER_UNGHOST / PLAYER_ALIVE without GROUP_ROSTER_UPDATE or /reload)
+		env.state.units["player"].dead = false
+		LBB:OnEvent("PLAYER_UNGHOST")
+
+		assert.is_true(LBB.Assignments.rosterByUnit["player"].alive)
+		local ifEval = LBB.BuffStrip.lastEvals["SELF:PRIEST_INNER_FIRE"]
+		local sfEval = LBB.BuffStrip.lastEvals["SELF:PRIEST_SHADOWFORM"]
+		assert.are.equal(1, ifEval.totalEligible)
+		assert.are.equal(1, ifEval.missingCount)
+		assert.are.equal(1, sfEval.totalEligible)
+		assert.are.equal(1, sfEval.missingCount)
+
+		-- Auto-Buff immediately targets the missing personal buff on player
+		local autoBtn = _G.LittleBuffBoyAutoBuffBtn
+		assert.is_true(autoBtn:IsShown())
+		local nextSpell = autoBtn:GetAttribute("spell1")
+		assert.is_true(nextSpell == "Inner Fire" or nextSpell == "Shadowform")
+		assert.are.equal("player", autoBtn:GetAttribute("unit1"))
+
+		-- Even if a roster entry still has stale alive = false when only UNIT_AURA fires (e.g. battle rez), EvaluateDuty recovers live!
+		LBB.Assignments.rosterByUnit["player"].alive = false
+		LBB:OnEvent("UNIT_AURA", "player")
+		assert.is_true(LBB.Assignments.rosterByUnit["player"].alive)
+		assert.are.equal(1, LBB.BuffStrip.lastEvals["SELF:PRIEST_INNER_FIRE"].missingCount)
+
+		-- Re-buffing clears missing count cleanly
+		env.state.units["player"].auras = {
+			{ name = "Inner Fire", spellId = 10952, duration = 600, expirationTime = 1600 },
+			{ name = "Shadowform", spellId = 15473, duration = 0, expirationTime = 0 },
+		}
+		LBB:OnEvent("UNIT_AURA", "player")
+		assert.are.equal(0, LBB.BuffStrip.lastEvals["SELF:PRIEST_INNER_FIRE"].missingCount)
+		assert.are.equal(0, LBB.BuffStrip.lastEvals["SELF:PRIEST_SHADOWFORM"].missingCount)
+	end)
 end)

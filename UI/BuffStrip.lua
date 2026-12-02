@@ -777,7 +777,14 @@ function BuffStrip:Refresh()
 		local isPaladinDuty = (duty.kind == "CLASS_BUFF" or duty.kind == "PALADIN_AURA" or duty.kind == "RIGHTEOUS_FURY" or duty.kind == "PALADIN_SEAL")
 		if not (ppYield and isPaladinDuty) then
 			local eval = LBB.Scanner:EvaluateDuty(duty, LBB.Assignments.roster)
-			local isSelfDuty = (duty.kind == "PALADIN_AURA" or duty.kind == "RIGHTEOUS_FURY" or duty.kind == "PALADIN_SEAL" or duty.kind == "SHAMAN_TOTEM")
+			local isPersonalPrerequisiteMet = (duty.kind == "PERSONAL_BUFF")
+				and not (duty.requiresPet and (not Compat.UnitExists("pet") or Compat.UnitIsDeadOrGhost("pet")))
+				and not (duty.checkType == "WEAPON_OH" and not Compat.HasOffHandWeapon())
+			local isSelfDuty = (duty.kind == "PALADIN_AURA"
+				or duty.kind == "RIGHTEOUS_FURY"
+				or duty.kind == "PALADIN_SEAL"
+				or duty.kind == "SHAMAN_TOTEM"
+				or isPersonalPrerequisiteMet)
 			if isSelfDuty or eval.totalEligible > 0 then
 				table_insert(filtered, duty)
 				evalsByIdx[#filtered] = eval

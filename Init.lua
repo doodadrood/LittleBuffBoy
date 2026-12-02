@@ -463,7 +463,14 @@ function LBB:OnEvent(event, ...)
 		return
 	end
 
+	if event == "PLAYER_DEAD" then
+		self.Assignments:RefreshRosterFromGame()
+		self:RefreshUI()
+		return
+	end
+
 	if event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
+		self.Assignments:RefreshRosterFromGame()
 		self.Tracking:Refresh({ clearDismiss = true })
 		self:RefreshUI()
 		return
@@ -522,6 +529,7 @@ function LBB:Bootstrap()
 		"SPELLS_CHANGED",
 		"SPELL_DATA_LOAD_RESULT",
 		"MINIMAP_UPDATE_TRACKING",
+		"PLAYER_DEAD",
 		"PLAYER_ALIVE",
 		"PLAYER_UNGHOST",
 		"BAG_UPDATE_DELAYED",
