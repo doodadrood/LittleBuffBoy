@@ -192,4 +192,85 @@ describe("Scanner (Live Auras, Priority Targeting, Consumables) & Tracking Persi
 		assert.is_true(LBB.Tracking:GetStatus().isActive)
 		assert.is_false(LBB.Tracking:GetStatus().needsRestore)
 	end)
+
+	it("remembers Find Herbs / Hunter tracking even when non-profession minimap filters are active later in C_Minimap", function()
+		env:SetUnit("player", { name = "HerbDruid", class = "DRUID" })
+		env:SetTrackingList({
+			{ name = "Find Herbs", texture = 133939, active = true, spellID = 2383 },
+			{ name = "Flight Master", texture = 132057, active = true },
+			{ name = "Innkeeper", texture = 132058, active = true },
+			{ name = "Account Completed Quests", texture = 132059, active = true },
+			{ name = "Track Quest POIs", texture = 132060, active = true },
+		}, true)
+
+		local st1 = LBB.Tracking:Refresh()
+		assert.is_true(st1.hasPreferred)
+		assert.are.equal("Find Herbs", st1.preferred.name)
+		assert.is_true(st1.isActive)
+		assert.is_false(st1.needsRestore)
+
+		-- Find Herbs drops while Flight Master / Track Quest POIs remain active
+		env.state.tracking[1].active = false
+		local st2 = LBB.Tracking:Refresh()
+		assert.is_false(st2.isActive)
+		assert.is_true(st2.needsRestore)
+		assert.are.equal(1, st2.index)
+
+		assert.is_true(LBB.Tracking:RestorePreferred())
+		assert.is_true(env.state.tracking[1].active)
+		assert.is_true(LBB.Tracking:GetStatus().isActive)
+	end)
+
+	it("exposes Minimap Tracking as a universal Personal Buff & Buff Strip tile for Druids and Hunters", function()
+		LBB = env:LoadFullAddon()
+		env:SetUnit("player", { name = "TrackDruid", class = "DRUID" })
+		env:SetTrackingList({
+			{ name = "Find Herbs", texture = 133939, active = false, spellID = 2383 },
+			{ name = "Track Humanoids", texture = 135942, active = false, spellID = 5225 },
+			{ name = "Track Quest POIs", texture = 132060, active = true },
+		}, true)
+		LBB:OnEvent("PLAYER_ENTERING_WORLD")
+
+		local pVec = LBB.Capabilities:GetPlayerVector()
+		local bucket = pVec.personal and pVec.personal.MINIMAP_TRACKING
+		assert.is_not_nil(bucket)
+		assert.are.equal(2, #bucket.list)
+		assert.are.equal("Find Herbs", bucket.list[1].name)
+		assert.are.equal("Track Humanoids", bucket.list[2].name)
+
+		-- Opt into Find Herbs as a Personal Buff Strip tile
+		LBB.Assignments:SetPersonalChoice("MINIMAP_TRACKING", bucket.list[1])
+		LBB:RefreshUI()
+
+		local duties = LBB.Assignments:GetPlayerDuties("TrackDruid")
+		local trackDuty = nil
+		for _, d in ipairs(duties) do
+			if d.slotID == "MINIMAP_TRACKING" then
+				trackDuty = d
+				break
+			end
+		end
+		assert.is_not_nil(trackDuty)
+		assert.are.equal("TRACKING", trackDuty.checkType)
+
+		-- Initially missing
+		local eval1 = LBB.Scanner:EvaluateDuty(trackDuty, LBB.Assignments.roster)
+		assert.are.equal(1, eval1.missingCount)
+		assert.are.equal(0, eval1.buffedCount)
+
+		-- Clicking the Buff Strip tile activates Find Herbs via C_Minimap.SetTracking(1, true)
+		local tile = LBB.BuffStrip.tiles[1]
+		assert.is_not_nil(tile)
+		assert.are.equal("", tile:GetAttribute("type1"))
+		tile:GetScript("PostClick")(tile, "LeftButton")
+
+		assert.is_true(env.state.tracking[1].active)
+		local eval2 = LBB.Scanner:EvaluateDuty(trackDuty, LBB.Assignments.roster)
+		assert.are.equal(0, eval2.missingCount)
+		assert.are.equal(1, eval2.buffedCount)
+
+		-- Matrix SELF tab renders cleanly with Minimap Tracking
+		LBB.MatrixFrame:OpenTab("SELF")
+		assert.is_true(LBB.MatrixFrame.frame:IsShown())
+	end)
 end)

@@ -993,6 +993,35 @@ Catalog.CONSUMABLES = {
 
 Catalog.CONSUMABLE_ORDER = { "WELL_FED", "FLASK_ELIXIR", "WEAPON_OIL" }
 
+-- Universal personal self-buff slots available to any class (e.g. Minimap Tracking)
+Catalog.COMMON_PERSONAL_SLOTS = {
+	{
+		slotID = "MINIMAP_TRACKING",
+		label = "Minimap Tracking",
+		mode = "CHOICE",
+		checkType = "TRACKING",
+		isPermanentToggle = true,
+		hideWhenEmpty = true,
+		options = {},
+	},
+}
+
+function Catalog.GetPersonalSlots(classToken)
+	local out = {}
+	local classSlots = classToken and Catalog.PERSONAL_SLOTS and Catalog.PERSONAL_SLOTS[classToken] or nil
+	if classSlots then
+		for _, s in ipairs(classSlots) do
+			table.insert(out, s)
+		end
+	end
+	if Catalog.COMMON_PERSONAL_SLOTS then
+		for _, s in ipairs(Catalog.COMMON_PERSONAL_SLOTS) do
+			table.insert(out, s)
+		end
+	end
+	return out
+end
+
 -- Tracking keyword classification for Capabilities / Tracking watcher
 Catalog.TRACKING_PATTERNS = {
 	PROFESSION = {
@@ -1000,6 +1029,7 @@ Catalog.TRACKING_PATTERNS = {
 		"Find Herbs",
 		"Find Treasure",
 		"Find Fish",
+		"Find Gas Clouds",
 	},
 	HUNTER = {
 		"Track Beasts",
@@ -1010,6 +1040,7 @@ Catalog.TRACKING_PATTERNS = {
 		"Track Demons",
 		"Track Giants",
 		"Track Dragonkin",
+		"Track Mechanicals",
 	},
 	CLASS = {
 		"Sense Undead",

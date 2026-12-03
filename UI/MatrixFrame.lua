@@ -776,7 +776,8 @@ function MatrixFrame:BuildPersonalSlotMenu(slotDef)
 
 	local opts = (slotBucket and slotBucket.list) or {}
 	if #opts == 0 then
-		table_insert(items, { isTitle = true, text = "No spells learned yet", color = Theme.Colors.muted })
+		local emptyText = (slotDef.checkType == "TRACKING") and "No tracking modes available" or "No spells learned yet"
+		table_insert(items, { isTitle = true, text = emptyText, color = Theme.Colors.muted })
 	else
 		for _, optEntry in ipairs(opts) do
 			local oRef = optEntry
@@ -1280,6 +1281,27 @@ function MatrixFrame:RenderBuffsTab(content)
 	end
 end
 
+local function getVisiblePersonalSlots(classToken, pVec, commonOnly)
+	local Catalog = LBB.Catalog
+	local Assignments = LBB.Assignments
+	local raw = commonOnly
+		and (Catalog.COMMON_PERSONAL_SLOTS or {})
+		or ((Catalog.GetPersonalSlots and Catalog.GetPersonalSlots(classToken))
+			or (Catalog.PERSONAL_SLOTS and Catalog.PERSONAL_SLOTS[classToken])
+			or {})
+	local out = {}
+	for _, slotDef in ipairs(raw) do
+		local slotBucket = pVec and pVec.personal and pVec.personal[slotDef.slotID] or nil
+		local learnedList = (slotBucket and slotBucket.list) or {}
+		local slotCfg = Assignments and Assignments:GetPersonalSlot(slotDef.slotID) or nil
+		local enabled = slotCfg and slotCfg.enabled and true or false
+		if not slotDef.hideWhenEmpty or #learnedList > 0 or enabled then
+			table_insert(out, slotDef)
+		end
+	end
+	return out
+end
+
 function MatrixFrame:RenderSelfBuffsInline(content, y)
 	local Theme = LBB.Theme
 	local Assignments = LBB.Assignments
@@ -1352,11 +1374,62 @@ function MatrixFrame:RenderSelfBuffsInline(content, y)
 				"Pick your active Paladin Seal (supports Forever Seal of Fury & native combat timer)"
 			)
 			table_insert(self.cells, sealBtn)
+
+			-- Also render universal Minimap Tracking dropdown if Paladin has any trackable modes (e.g. Find Herbs, Sense Undead)
+			local commonSlots = getVisiblePersonalSlots(pVec.class, pVec, true)
+			if #commonSlots > 0 then
+				local sDef = commonSlots[1]
+				local slotBucket = pVec.personal and pVec.personal[sDef.slotID] or nil
+				local learnedList = (slotBucket and slotBucket.list) or {}
+				local slotCfg = Assignments:GetPersonalSlot(sDef.slotID)
+				local enabled = slotCfg and slotCfg.enabled and true or false
+				local chosenShort = "Off"
+				if enabled and slotCfg.optionName then
+					local opt = (slotCfg.optionID and slotBucket and slotBucket.byID[slotCfg.optionID])
+						or (slotBucket and slotBucket.byName[slotCfg.optionName])
+					chosenShort = (opt and opt.shortName) or shortDisplayName(slotCfg.optionName)
+				end
+				local trTxt = string.format("Track: %s |cff38bdf8v|r", enabled and ("|cff34d399" .. chosenShort .. "|r") or "|cff94a3b8Off|r")
+				local trBtn = makeCell(
+					content,
+					466,
+					y,
+					180,
+					22,
+					trTxt,
+					enabled,
+					Theme.Colors.header,
+					function(btnSelf, mouseBtn)
+						if mouseBtn == "RightButton" then
+							Assignments:SetPersonalChoice(sDef.slotID, nil)
+							Assignments:SaveToCharDB()
+							LBB:RefreshUI()
+						else
+							Theme.ShowDropdownMenu(btnSelf, MatrixFrame:BuildPersonalSlotMenu(sDef))
+						end
+					end,
+					function(_, delta)
+						if #learnedList == 0 then return end
+						local curID = enabled and slotCfg and slotCfg.optionID or nil
+						local ids = {}
+						for _, o in ipairs(learnedList) do
+							table_insert(ids, o.id)
+						end
+						local nextID = cycleList(ids, curID, delta > 0 and -1 or 1)
+						local nextOpt = nextID and slotBucket and slotBucket.byID[nextID] or nil
+						Assignments:SetPersonalChoice(sDef.slotID, nextOpt)
+						Assignments:SaveToCharDB()
+						LBB:RefreshUI()
+					end,
+					sDef.label .. ": Left-Click for Dropdown | Scroll: Cycle | Right-Click: Off"
+				)
+				table_insert(self.cells, trBtn)
+			end
 		end
 		return
 	end
 
-	local slots = Catalog.PERSONAL_SLOTS and Catalog.PERSONAL_SLOTS[pVec.class] or nil
+	local slots = getVisiblePersonalSlots(pVec.class, pVec, false)
 	if not slots or #slots == 0 then
 		return
 	end
@@ -1405,9 +1478,11 @@ function MatrixFrame:RenderSelfBuffsInline(content, y)
 		else
 			local chosenShort = "Off"
 			if enabled and slotCfg.optionName then
+				local liveOpt = (slotCfg.optionID and slotBucket and slotBucket.byID[slotCfg.optionID])
+					or (slotBucket and slotBucket.byName[slotCfg.optionName])
 				local catOpt = (slotCfg.optionID and Catalog.PERSONAL_OPT_BY_ID[slotCfg.optionID])
 					or Catalog.PERSONAL_NAME_TO_OPT[slotCfg.optionName]
-				chosenShort = (catOpt and catOpt.shortName) or shortDisplayName(slotCfg.optionName)
+				chosenShort = (liveOpt and liveOpt.shortName) or (catOpt and catOpt.shortName) or shortDisplayName(slotCfg.optionName)
 			end
 			local txt = string.format("%s: %s |cff38bdf8v|r", sDef.label, enabled and ("|cff34d399" .. chosenShort .. "|r") or "|cff94a3b8Off|r")
 			local btn = makeCell(
@@ -1765,11 +1840,14 @@ function MatrixFrame:RenderSelfTab(content)
 			"Choose your active Paladin Seal (/lbb seal)"
 		)
 		table_insert(self.cells, sealBtn)
-		return
+		y = y + rowH + 10
 	end
 
-	local slots = Catalog.PERSONAL_SLOTS and Catalog.PERSONAL_SLOTS[cls] or nil
+	local slots = getVisiblePersonalSlots(cls, pVec, cls == "PALADIN")
 	if not slots or #slots == 0 then
+		if cls == "PALADIN" then
+			return
+		end
 		local rLbl = self:AcquireLabel(content, 11, "LEFT", Theme.Colors.muted)
 		rLbl:SetPoint("TOPLEFT", content, "TOPLEFT", 12, -y)
 		rLbl:SetText("Weapon Poisons & Sharpening Stones are tracked automatically in the Consumables tab.")
@@ -1803,6 +1881,10 @@ function MatrixFrame:RenderSelfTab(content)
 			elseif sDef.checkType == "WEAPON_OH" then
 				local oh = scan and scan.weaponImbues and scan.weaponImbues.oh
 				statusTxt = oh and ("|cff34d399ACTIVE|r (" .. Theme.FormatTimer(oh.remaining) .. ")") or "|cffef4444MISSING|r"
+			elseif sDef.checkType == "TRACKING" then
+				local tState = LBB.Capabilities and LBB.Capabilities.trackingState
+				local tEntry = optName and tState and tState.byName and tState.byName[optName]
+				statusTxt = (tEntry and tEntry.active) and "|cff34d399ACTIVE|r" or "|cffef4444MISSING|r"
 			elseif optName then
 				local pHit = scan and scan.personalByName and scan.personalByName[optName]
 				if pHit then

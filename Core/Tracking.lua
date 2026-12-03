@@ -88,21 +88,24 @@ function Tracking:Refresh(opts)
 	local autoRemember = (LBB.DB == nil or LBB.DB.autoRememberTracking ~= false)
 
 	-- If player turned on a profession/hunter/class tracking mode and hasn't pinned a different one, remember it
-	if state.active and self:IsTrackableForAutoRemember(state.active) then
+	local activeTrackable = state.activeTrackable
+		or (state.active and self:IsTrackableForAutoRemember(state.active) and state.active)
+		or nil
+	if activeTrackable then
 		if autoRemember and (not pref or not pref.pinned) then
-			if not pref or pref.name ~= state.active.name then
+			if not pref or pref.name ~= activeTrackable.name then
 				db.preferredTracking = {
-					name = state.active.name,
-					spellID = state.active.spellID,
-					texture = state.active.texture,
-					category = state.active.category,
+					name = activeTrackable.name,
+					spellID = activeTrackable.spellID,
+					texture = activeTrackable.texture,
+					category = activeTrackable.category,
 					pinned = false,
 				}
 				pref = db.preferredTracking
 			else
 				-- Keep texture/spellID refreshed
-				pref.texture = state.active.texture or pref.texture
-				pref.spellID = state.active.spellID or pref.spellID
+				pref.texture = activeTrackable.texture or pref.texture
+				pref.spellID = activeTrackable.spellID or pref.spellID
 			end
 		end
 	end

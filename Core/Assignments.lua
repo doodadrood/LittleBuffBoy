@@ -1077,7 +1077,9 @@ function Assignments:GetPlayerDuties(playerName)
 				activeFamilies[d.familyID] = true
 			end
 		end
-		local slotDefs = Catalog.PERSONAL_SLOTS and Catalog.PERSONAL_SLOTS[localVec.class] or {}
+		local slotDefs = (Catalog.GetPersonalSlots and Catalog.GetPersonalSlots(localVec.class))
+			or (Catalog.PERSONAL_SLOTS and Catalog.PERSONAL_SLOTS[localVec.class])
+			or {}
 		local pCfg = self:GetPersonalConfig()
 		for _, slotDef in ipairs(slotDefs) do
 			local cfgEntry = pCfg[slotDef.slotID]
@@ -1106,6 +1108,7 @@ function Assignments:GetPlayerDuties(playerName)
 						checkType = slotDef.checkType or "AURA",
 						isPermanentToggle = slotDef.isPermanentToggle and true or false,
 						requiresPet = slotDef.requiresPet and true or false,
+						trackingIndex = optInfo.trackingIndex,
 						allSpellIDs = optInfo.allSpellIDs,
 					})
 				end

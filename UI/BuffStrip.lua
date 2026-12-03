@@ -452,6 +452,28 @@ local function formatDutyScope(duty)
 	return ""
 end
 
+local function activateTrackingDuty(duty, spellName)
+	if not (LBB.Capabilities and LBB.Compat) then
+		return false
+	end
+	local state = LBB.Capabilities:ScanTracking()
+	local targetName = spellName or (duty and duty.spellName)
+	local targetSpellID = duty and duty.spellID
+	local entry = (targetName and state.byName and state.byName[targetName])
+		or (targetSpellID and targetSpellID > 0 and state.bySpellID and state.bySpellID[targetSpellID])
+	if not entry or not entry.index then
+		return false
+	end
+	local ok = LBB.Compat.SetTracking(entry.index, true)
+	if ok then
+		if LBB.Tracking then
+			LBB.Tracking:Refresh()
+		end
+		BuffStrip:Refresh()
+	end
+	return ok
+end
+
 local function createTile(parent, index)
 	local Theme = LBB.Theme
 	local btn = _G.CreateFrame("Button", "LittleBuffBoyStripTile" .. index, parent, "SecureActionButtonTemplate")
@@ -518,7 +540,11 @@ local function createTile(parent, index)
 		end
 		_G.GameTooltip:AddLine(" ")
 		if duty.kind == "RIGHTEOUS_FURY" or duty.kind == "PALADIN_SEAL" or duty.kind == "PERSONAL_BUFF" then
-			_G.GameTooltip:AddLine("Left-Click: Cast on self", 0.65, 0.85, 1.0)
+			if duty.checkType == "TRACKING" then
+				_G.GameTooltip:AddLine("Left-Click: Enable minimap tracking", 0.65, 0.85, 1.0)
+			else
+				_G.GameTooltip:AddLine("Left-Click: Cast on self", 0.65, 0.85, 1.0)
+			end
 			if LBB.NativeAuras and LBB.NativeAuras:IsBound(self._timer) then
 				_G.GameTooltip:AddLine("Combat timer: Native Blizzard AuraContainer active", 0.5, 0.95, 0.6)
 			end
@@ -541,6 +567,10 @@ local function createTile(parent, index)
 	end)
 	btn:SetScript("PostClick", function(selfBtn, button)
 		local eval = selfBtn._eval
+		if eval and eval.duty and eval.duty.checkType == "TRACKING" then
+			activateTrackingDuty(eval.duty, eval.singleSpellName)
+			return
+		end
 		local et = eval and (eval.effectiveTarget or eval.nextTarget)
 		if eval and et and eval.duty and LBB.Scanner then
 			local isRight = (button == "RightButton")
@@ -649,6 +679,10 @@ function BuffStrip:Init()
 	end)
 	autoTile:SetScript("PostClick", function(selfBtn, button)
 		local act = self.lastAutoAction
+		if act and act.nextDuty and act.nextDuty.checkType == "TRACKING" then
+			activateTrackingDuty(act.nextDuty, act.singleSpell)
+			return
+		end
 		if act and act.nextDuty and LBB.Scanner then
 			local isRight = (button == "RightButton")
 			local actualUnit = (selfBtn and selfBtn.GetAttribute and selfBtn:GetAttribute(isRight and "unit2" or "unit1")) or act.unit
@@ -837,12 +871,13 @@ function BuffStrip:Refresh()
 				Theme.SetBorderColor(self.autoTile, Theme.Colors.accent)
 				self.autoTile._timer:SetText("AUTO")
 			end
-			Compat.SetSecureAttribute(self.autoTile, "type1", "spell")
+			local autoIsTracking = (autoAction.nextDuty and autoAction.nextDuty.checkType == "TRACKING") and true or false
+			Compat.SetSecureAttribute(self.autoTile, "type1", autoIsTracking and "" or "spell")
 			Compat.SetSecureAttribute(self.autoTile, "unit1", autoAction.unit or "player")
-			Compat.SetSecureAttribute(self.autoTile, "spell1", autoAction.singleSpell or "")
-			Compat.SetSecureAttribute(self.autoTile, "type2", "spell")
+			Compat.SetSecureAttribute(self.autoTile, "spell1", autoIsTracking and "" or (autoAction.singleSpell or ""))
+			Compat.SetSecureAttribute(self.autoTile, "type2", autoIsTracking and "" or "spell")
 			Compat.SetSecureAttribute(self.autoTile, "unit2", autoAction.groupUnit or autoAction.unit or "player")
-			Compat.SetSecureAttribute(self.autoTile, "spell2", autoAction.groupSpell or "")
+			Compat.SetSecureAttribute(self.autoTile, "spell2", autoIsTracking and "" or (autoAction.groupSpell or ""))
 			Compat.SetSecureAttribute(self.autoTile, "combat_units", autoAction.combatUnits or autoAction.unit or "player")
 			Compat.SetSecureAttribute(self.autoTile, "combat_queue", autoAction.combatQueue or "")
 			Compat.SetSecureAttribute(self.autoTile, "combat_group_queue", autoAction.combatGroupQueue or "")
@@ -942,7 +977,7 @@ function BuffStrip:Refresh()
 		if LBB.NativeAuras then
 			local isAuraSelfDuty = (duty.kind == "RIGHTEOUS_FURY"
 				or duty.kind == "PALADIN_SEAL"
-				or (duty.kind == "PERSONAL_BUFF" and duty.checkType ~= "WEAPON_MH" and duty.checkType ~= "WEAPON_OH"))
+				or (duty.kind == "PERSONAL_BUFF" and duty.checkType ~= "WEAPON_MH" and duty.checkType ~= "WEAPON_OH" and duty.checkType ~= "TRACKING"))
 			if isAuraSelfDuty and eval.nativeSpellIDs and next(eval.nativeSpellIDs) ~= nil then
 				if LBB.NativeAuras:BindTimer(tile, tile._timer, "player", eval.nativeSpellIDs) then
 					-- Base bar sits in red behind Blizzard's green active bar so combat drops show cleanly
@@ -962,10 +997,17 @@ function BuffStrip:Refresh()
 		local singleSpell = eval.singleSpellName or ""
 		local groupSpell = (eval.hasGroup and eval.groupSpellName) or singleSpell
 
-		Compat.SetSecureAttribute(tile, "type1", "spell")
-		Compat.SetSecureAttribute(tile, "spell1", singleSpell)
-		Compat.SetSecureAttribute(tile, "type2", "spell")
-		Compat.SetSecureAttribute(tile, "spell2", groupSpell)
+		if duty.checkType == "TRACKING" then
+			Compat.SetSecureAttribute(tile, "type1", "")
+			Compat.SetSecureAttribute(tile, "spell1", "")
+			Compat.SetSecureAttribute(tile, "type2", "")
+			Compat.SetSecureAttribute(tile, "spell2", "")
+		else
+			Compat.SetSecureAttribute(tile, "type1", "spell")
+			Compat.SetSecureAttribute(tile, "spell1", singleSpell)
+			Compat.SetSecureAttribute(tile, "type2", "spell")
+			Compat.SetSecureAttribute(tile, "spell2", groupSpell)
+		end
 
 		if duty.kind == "PALADIN_AURA"
 			or duty.kind == "SHAMAN_TOTEM"

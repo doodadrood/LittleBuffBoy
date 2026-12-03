@@ -1141,6 +1141,14 @@ function Scanner:EvaluateDuty(duty, roster, options)
 							present = true
 							remaining = self:GetRemainingSeconds(imb, now)
 						end
+					elseif cType == "TRACKING" then
+						local tState = LBB.Capabilities and LBB.Capabilities.trackingState
+						local tEntry = tState and ((singleSpellName and tState.byName and tState.byName[singleSpellName])
+							or (singleSpellID and singleSpellID > 0 and tState.bySpellID and tState.bySpellID[singleSpellID]))
+						if tEntry and tEntry.active then
+							present = true
+							remaining = 99999
+						end
 					else
 						local pEntry = singleSpellName and scan.personalByName and scan.personalByName[singleSpellName]
 						if pEntry and pEntry.present then

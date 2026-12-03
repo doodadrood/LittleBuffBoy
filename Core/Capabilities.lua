@@ -188,25 +188,73 @@ function Capabilities:ClassifyTracking(name)
 	return "OTHER"
 end
 
+local function isTrackableCategory(cat)
+	return cat == "PROFESSION" or cat == "HUNTER" or cat == "CLASS"
+end
+
+local function makeShortTrackingName(name)
+	if type(name) ~= "string" or name == "" then
+		return "Track"
+	end
+	local trimmed = name:gsub("^Find ", ""):gsub("^Track ", ""):gsub("^Sense ", "")
+	if #trimmed <= 6 then
+		return trimmed
+	end
+	return trimmed:sub(1, 6)
+end
+
+local function buildTrackingPersonalBucket(tState)
+	local slotBucket = {
+		slotID = "MINIMAP_TRACKING",
+		byID = {},
+		byName = {},
+		list = {},
+	}
+	local src = tState and tState.trackableList or {}
+	for _, tEntry in ipairs(src) do
+		local optID = "TRACK:" .. tEntry.name
+		if not slotBucket.byName[tEntry.name] then
+			local opt = {
+				id = optID,
+				name = tEntry.name,
+				shortName = makeShortTrackingName(tEntry.name),
+				spellID = tEntry.spellID or 0,
+				icon = tEntry.texture or 134400,
+				duration = 0,
+				trackingIndex = tEntry.index,
+				allSpellIDs = tEntry.spellID and { [tEntry.spellID] = true } or {},
+			}
+			slotBucket.byID[optID] = opt
+			slotBucket.byName[tEntry.name] = opt
+			table_insert(slotBucket.list, opt)
+		end
+	end
+	return slotBucket
+end
+
 function Capabilities:ScanTracking()
 	local Compat = LBB.Compat
 	local state = {
 		list = {},
 		byName = {},
 		bySpellID = {},
+		trackableList = {},
+		activeList = {},
+		activeTrackable = nil,
 		active = nil,
 	}
 	local count = Compat.GetNumTrackingTypes()
 	for i = 1, count do
 		local info = Compat.GetTrackingInfo(i)
 		if info and info.name then
+			local cat = self:ClassifyTracking(info.name)
 			local entry = {
 				index = i,
 				name = info.name,
 				texture = info.texture,
 				active = info.active and true or false,
 				spellID = info.spellID,
-				category = self:ClassifyTracking(info.name),
+				category = cat,
 				rawCategory = info.category,
 			}
 			table_insert(state.list, entry)
@@ -214,12 +262,22 @@ function Capabilities:ScanTracking()
 			if entry.spellID then
 				state.bySpellID[entry.spellID] = entry
 			end
+			if isTrackableCategory(cat) then
+				table_insert(state.trackableList, entry)
+				if entry.active and not state.activeTrackable then
+					state.activeTrackable = entry
+				end
+			end
 			if entry.active then
-				state.active = entry
+				table_insert(state.activeList, entry)
 			end
 		end
 	end
+	state.active = state.activeTrackable or state.activeList[1] or nil
 	self.trackingState = state
+	if self.playerVector and self.playerVector.personal then
+		self.playerVector.personal["MINIMAP_TRACKING"] = buildTrackingPersonalBucket(state)
+	end
 	return state
 end
 
@@ -441,9 +499,12 @@ function Capabilities:ScanPlayer()
 		end
 	end
 
-	-- All-Class Personal Self-Buffs (Inner Fire, Shadowform, Shaman Imbues & Shields, Mage/Warlock Armors, Soul Link, Druid Self-Thorns/Omen, Hunter Aspects, etc.)
+	-- Scan minimap tracking first so universal MINIMAP_TRACKING personal slot can populate from it
+	self:ScanTracking()
+
+	-- All-Class Personal Self-Buffs (Inner Fire, Shadowform, Shaman Imbues & Shields, Mage/Warlock Armors, Soul Link, Druid Self-Thorns/Omen, Hunter Aspects, Minimap Tracking, etc.)
 	local knownPersonal = {}
-	local personalSlots = Catalog.PERSONAL_SLOTS and Catalog.PERSONAL_SLOTS[classToken] or nil
+	local personalSlots = Catalog.GetPersonalSlots and Catalog.GetPersonalSlots(classToken) or (Catalog.PERSONAL_SLOTS and Catalog.PERSONAL_SLOTS[classToken]) or nil
 	if personalSlots then
 		local spellBookItems = nil
 		local function getSpellBookItems()
@@ -478,6 +539,9 @@ function Capabilities:ScanPlayer()
 		end
 
 		for _, slotDef in ipairs(personalSlots) do
+			if slotDef.checkType == "TRACKING" then
+				knownPersonal[slotDef.slotID] = buildTrackingPersonalBucket(self.trackingState)
+			else
 			local slotBucket = {
 				slotID = slotDef.slotID,
 				byID = {},
@@ -556,10 +620,9 @@ function Capabilities:ScanPlayer()
 			end
 
 			knownPersonal[slotDef.slotID] = slotBucket
+			end
 		end
 	end
-
-	self:ScanTracking()
 
 	if Compat.InCombat() and prev and prev.class == classToken then
 		if next(knownBuffs) == nil and prev.buffs then

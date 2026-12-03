@@ -460,6 +460,7 @@ function LBB:OnEvent(event, ...)
 
 	if event == "MINIMAP_UPDATE_TRACKING" then
 		self.Tracking:Refresh()
+		self:RefreshUI()
 		return
 	end
 
