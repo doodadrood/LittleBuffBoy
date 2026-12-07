@@ -19,9 +19,12 @@ MatrixFrame.btnPool = {}
 MatrixFrame.btnUsed = 0
 MatrixFrame.fsPool = {}
 MatrixFrame.fsUsed = 0
+MatrixFrame.paladinScrollOffset = 0
+MatrixFrame.paladinMaxScroll = 0
 
 local FRAME_W = 736
-local FRAME_H = 472
+local FRAME_H = 522
+local PALADIN_VISIBLE_ROWS = 5
 
 local function collectCastersForFamily(familyID)
 	local fam = LBB.Catalog.GetFamily(familyID)
@@ -192,6 +195,128 @@ function MatrixFrame:Init()
 	hint:SetText("Left-Click: Select from Dropdown  |  Scroll: Cycle  |  Right-Click: Clear  |  Shift+Click: Toggle Lock")
 	f._hint = hint
 
+	-- Paladin viewport wheel catcher (sits behind cell buttons so cells still cycle on wheel)
+	local wheelArea = _G.CreateFrame("Frame", nil, content)
+	if content.GetFrameLevel and wheelArea.SetFrameLevel then
+		wheelArea:SetFrameLevel(content:GetFrameLevel())
+	end
+	wheelArea:EnableMouseWheel(true)
+	wheelArea:SetScript("OnMouseWheel", function(_, delta)
+		self:ScrollPaladins(delta)
+	end)
+	wheelArea:Hide()
+	f._paladinWheelArea = wheelArea
+
+	-- Custom dark-slate Paladin scrollbar
+	local sb = _G.CreateFrame("Frame", nil, content)
+	sb:SetWidth(14)
+	sb:Hide()
+
+	local upBtn = Theme.CreateButton(sb, "^", 14, 16, function()
+		self:ScrollPaladins(1)
+	end)
+	upBtn:SetPoint("TOP", sb, "TOP", 0, 0)
+
+	local downBtn = Theme.CreateButton(sb, "v", 14, 16, function()
+		self:ScrollPaladins(-1)
+	end)
+	downBtn:SetPoint("BOTTOM", sb, "BOTTOM", 0, 0)
+
+	local track = _G.CreateFrame("Frame", nil, sb)
+	track:SetWidth(14)
+	track:SetPoint("TOP", upBtn, "BOTTOM", 0, -2)
+	track:SetPoint("BOTTOM", downBtn, "TOP", 0, 2)
+	Theme.ApplyPanel(track, Theme.Colors.windowBg, Theme.Colors.border)
+	track:EnableMouse(true)
+	track:EnableMouseWheel(true)
+	track:SetScript("OnMouseWheel", function(_, delta)
+		self:ScrollPaladins(delta)
+	end)
+	track:SetScript("OnMouseDown", function(trackSelf)
+		if (self.paladinMaxScroll or 0) <= 0 then
+			return
+		end
+		if trackSelf.GetTop and trackSelf.GetBottom and _G.GetCursorPosition and trackSelf.GetEffectiveScale then
+			local top = trackSelf:GetTop()
+			local bottom = trackSelf:GetBottom()
+			local scale = trackSelf:GetEffectiveScale() or 1
+			local _, cursorY = _G.GetCursorPosition()
+			if top and bottom and cursorY and top > bottom then
+				local cy = cursorY / scale
+				local frac = (top - cy) / (top - bottom)
+				if frac < 0 then frac = 0 elseif frac > 1 then frac = 1 end
+				self:SetPaladinScrollOffset(frac * self.paladinMaxScroll)
+			end
+		end
+	end)
+
+	local thumb = _G.CreateFrame("Button", nil, track)
+	thumb:SetSize(10, 24)
+	Theme.ApplyPanel(thumb, Theme.Colors.borderLight, Theme.Colors.borderLight)
+	thumb:EnableMouseWheel(true)
+	thumb:SetScript("OnMouseWheel", function(_, delta)
+		self:ScrollPaladins(delta)
+	end)
+	thumb:SetScript("OnEnter", function(thumbSelf)
+		local c = Theme.Colors.accent
+		if thumbSelf._lbbBg then
+			thumbSelf._lbbBg:SetColorTexture(c[1], c[2], c[3], c[4])
+		end
+		Theme.SetBorderColor(thumbSelf, c)
+	end)
+	thumb:SetScript("OnLeave", function(thumbSelf)
+		if thumbSelf._dragging then
+			return
+		end
+		local c = Theme.Colors.borderLight
+		if thumbSelf._lbbBg then
+			thumbSelf._lbbBg:SetColorTexture(c[1], c[2], c[3], c[4])
+		end
+		Theme.SetBorderColor(thumbSelf, c)
+	end)
+	thumb:SetScript("OnMouseDown", function(thumbSelf)
+		if (self.paladinMaxScroll or 0) <= 0 then
+			return
+		end
+		thumbSelf._dragging = true
+		local c = Theme.Colors.accent
+		if thumbSelf._lbbBg then
+			thumbSelf._lbbBg:SetColorTexture(c[1], c[2], c[3], c[4])
+		end
+		Theme.SetBorderColor(thumbSelf, c)
+		thumbSelf:SetScript("OnUpdate", function()
+			if track.GetTop and track.GetBottom and _G.GetCursorPosition and track.GetEffectiveScale then
+				local top = track:GetTop()
+				local bottom = track:GetBottom()
+				local scale = track:GetEffectiveScale() or 1
+				local _, cursorY = _G.GetCursorPosition()
+				if top and bottom and cursorY and top > bottom then
+					local cy = cursorY / scale
+					local frac = (top - cy) / (top - bottom)
+					if frac < 0 then frac = 0 elseif frac > 1 then frac = 1 end
+					self:SetPaladinScrollOffset(frac * self.paladinMaxScroll)
+				end
+			end
+		end)
+	end)
+	local function stopThumbDrag(thumbSelf)
+		thumbSelf._dragging = false
+		thumbSelf:SetScript("OnUpdate", nil)
+		local c = Theme.Colors.borderLight
+		if thumbSelf._lbbBg then
+			thumbSelf._lbbBg:SetColorTexture(c[1], c[2], c[3], c[4])
+		end
+		Theme.SetBorderColor(thumbSelf, c)
+	end
+	thumb:SetScript("OnMouseUp", stopThumbDrag)
+	thumb:SetScript("OnHide", stopThumbDrag)
+
+	sb._upBtn = upBtn
+	sb._downBtn = downBtn
+	sb._track = track
+	sb._thumb = thumb
+	f._paladinScrollBar = sb
+
 	-- Footer action bar
 	local footer = _G.CreateFrame("Frame", nil, f)
 	footer:SetHeight(30)
@@ -274,12 +399,88 @@ function MatrixFrame:OpenTab(tabID)
 	self.frame:Show()
 end
 
+function MatrixFrame:SetPaladinScrollOffset(offset)
+	local maxScroll = self.paladinMaxScroll or 0
+	local clamped = math.max(0, math.min(maxScroll, math.floor((offset or 0) + 0.5)))
+	if clamped ~= (self.paladinScrollOffset or 0) then
+		self.paladinScrollOffset = clamped
+		if LBB.Theme and LBB.Theme.HideDropdownMenu then
+			LBB.Theme.HideDropdownMenu()
+		end
+		self:Refresh()
+	end
+end
+
+function MatrixFrame:ScrollPaladins(delta)
+	if (self.paladinMaxScroll or 0) <= 0 then
+		return
+	end
+	self:SetPaladinScrollOffset((self.paladinScrollOffset or 0) + (delta > 0 and -1 or 1))
+end
+
+function MatrixFrame:UpdatePaladinScrollBar(rowsTopY, totalCount, visibleCount, rowStep, rowH)
+	if not self.frame or not self.frame._paladinScrollBar then
+		return
+	end
+	local sb = self.frame._paladinScrollBar
+	local wheelArea = self.frame._paladinWheelArea
+	if totalCount <= visibleCount then
+		sb:Hide()
+		if wheelArea then
+			wheelArea:Hide()
+		end
+		return
+	end
+
+	local content = self.frame._content
+	local viewH = visibleCount * rowStep - (rowStep - rowH)
+	if wheelArea then
+		wheelArea:ClearAllPoints()
+		wheelArea:SetPoint("TOPLEFT", content, "TOPLEFT", 6, -(rowsTopY - 18))
+		wheelArea:SetSize(708, viewH + 20)
+		wheelArea:Show()
+	end
+
+	sb:ClearAllPoints()
+	sb:SetPoint("TOPLEFT", content, "TOPLEFT", 698, -rowsTopY)
+	sb:SetSize(14, viewH)
+	sb:Show()
+
+	local trackH = math.max(20, viewH - 36)
+	local thumbH = math.max(18, math.floor(trackH * (visibleCount / totalCount)))
+	local maxTravel = math.max(0, trackH - thumbH)
+	local maxScroll = self.paladinMaxScroll or 0
+	local offset = self.paladinScrollOffset or 0
+	local frac = (maxScroll > 0) and (offset / maxScroll) or 0
+	local thumbTop = math.floor(maxTravel * frac + 0.5)
+
+	sb._thumb:SetSize(10, thumbH)
+	sb._thumb:ClearAllPoints()
+	sb._thumb:SetPoint("TOP", sb._track, "TOP", 0, -thumbTop)
+
+	sb._upBtn:SetAlpha(offset <= 0 and 0.45 or 1.0)
+	sb._downBtn:SetAlpha(offset >= maxScroll and 0.45 or 1.0)
+end
+
 function MatrixFrame:ClearContentWidgets()
 	for i = 1, #self.btnPool do
 		self.btnPool[i]:Hide()
 	end
 	for i = 1, #self.fsPool do
 		self.fsPool[i]:Hide()
+	end
+	if self.frame then
+		if self.frame._paladinScrollBar then
+			local thumb = self.frame._paladinScrollBar._thumb
+			if thumb then
+				thumb._dragging = false
+				thumb:SetScript("OnUpdate", nil)
+			end
+			self.frame._paladinScrollBar:Hide()
+		end
+		if self.frame._paladinWheelArea then
+			self.frame._paladinWheelArea:Hide()
+		end
 	end
 	self.btnUsed = 0
 	self.fsUsed = 0
@@ -1100,6 +1301,7 @@ function MatrixFrame:RenderBuffsTab(content)
 
 	-- Section B: Paladin Blessings & Aura Column (Rows = Paladins, Columns = 9 Classes + Aura)
 	y = y + 8
+	local palHdrY = y
 	local ppYield = LBB.Comms:IsPallyPowerLoaded()
 	local palHdr = self:AcquireLabel(content, 11, "LEFT", ppYield and Theme.Colors.warn or Theme.Colors.accent)
 	palHdr:SetPoint("TOPLEFT", content, "TOPLEFT", 10, -y)
@@ -1117,11 +1319,28 @@ function MatrixFrame:RenderBuffsTab(content)
 	table_sort(paladins)
 
 	if #paladins == 0 then
+		self.paladinScrollOffset = 0
+		self.paladinMaxScroll = 0
 		local noneLbl = self:AcquireLabel(content, 10, "LEFT", Theme.Colors.muted)
 		noneLbl:SetPoint("TOPLEFT", content, "TOPLEFT", 12, -y)
 		noneLbl:SetText("No Paladins in current group/raid.")
 		y = y + 20
 	else
+		local totalPaladins = #paladins
+		local visibleCount = math.min(totalPaladins, PALADIN_VISIBLE_ROWS)
+		local maxScroll = math.max(0, totalPaladins - PALADIN_VISIBLE_ROWS)
+		self.paladinMaxScroll = maxScroll
+		self.paladinScrollOffset = math.max(0, math.min(maxScroll, self.paladinScrollOffset or 0))
+		local startIdx = self.paladinScrollOffset + 1
+		local endIdx = math.min(totalPaladins, startIdx + visibleCount - 1)
+
+		if maxScroll > 0 then
+			local rangeLbl = self:AcquireLabel(content, 10, "RIGHT", Theme.Colors.accent)
+			rangeLbl:SetSize(150, 14)
+			rangeLbl:SetPoint("TOPLEFT", content, "TOPLEFT", 562, -palHdrY)
+			rangeLbl:SetText(string.format("Showing %d-%d of %d", startIdx, endIdx, totalPaladins))
+		end
+
 		local clsW = 56
 		local auraW = 68
 		for idx, cls in ipairs(Catalog.CLASS_ORDER) do
@@ -1138,9 +1357,13 @@ function MatrixFrame:RenderBuffsTab(content)
 		ah:SetText("AURA")
 		y = y + 16
 
+		local rowsTopY = y
+		self:UpdatePaladinScrollBar(rowsTopY, totalPaladins, visibleCount, rowH + 3, rowH)
+
 		local blessingCycle = { "BOW", "BOM", "BOK", "BOSALV", "BOL", "BOSANC" }
 		local auraCycle = { 1, 2, 3, 4, 5, 6, 7 }
-		for _, pName in ipairs(paladins) do
+		for pIdx = startIdx, endIdx do
+			local pName = paladins[pIdx]
 			local pLbl = self:AcquireLabel(content, 10, "LEFT", { 0.96, 0.55, 0.73, 1 })
 			pLbl:SetSize(labelW, rowH)
 			pLbl:SetPoint("TOPLEFT", content, "TOPLEFT", 10, -y)
@@ -1200,7 +1423,10 @@ function MatrixFrame:RenderBuffsTab(content)
 						end
 					end,
 					function(_, delta)
-						if ppYield then return end
+						if ppYield then
+							self:ScrollPaladins(delta)
+							return
+						end
 						local cur = Assignments:GetClassBuff(pRef, clsRef)
 						applyPaladin(cycleList(blessingCycle, cur and cur.familyID or nil, delta > 0 and -1 or 1), true)
 					end,
@@ -1246,7 +1472,10 @@ function MatrixFrame:RenderBuffsTab(content)
 					end
 				end,
 				function(_, delta)
-					if ppYield then return end
+					if ppYield then
+						self:ScrollPaladins(delta)
+						return
+					end
 					local cur = Assignments:GetPaladinAura(pRef)
 					local nextAura = cycleList(auraCycle, cur and cur.auraID and cur.auraID > 0 and cur.auraID or nil, delta > 0 and -1 or 1)
 					applyAura(nextAura or 0, true)
@@ -1259,7 +1488,7 @@ function MatrixFrame:RenderBuffsTab(content)
 	end
 
 	-- Section C: All-Class Personal Self-Buff Quick Bar (when vertical space allows; otherwise 1-click tab shortcut)
-	if y <= 316 then
+	if y <= 354 then
 		self:RenderSelfBuffsInline(content, y + 6)
 	else
 		local moreBtn = makeCell(

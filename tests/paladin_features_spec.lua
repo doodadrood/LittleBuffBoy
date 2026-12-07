@@ -266,4 +266,99 @@ describe("Paladin Enhancements (Aura Column, Per-Player Overrides, Dropdowns, RF
 		assert.is_false(menu:IsShown())
 		assert.is_false(LBB.Theme._menuSub:IsShown())
 	end)
+
+	it("scrolls the Paladin Blessings & Auras list cleanly when more than 5 Paladins are in the raid", function()
+		local raidUnits = {}
+		for i = 1, 8 do
+			local unit = "raid" .. i
+			local info = {
+				name = string.format("Pally%02d", i),
+				class = "PALADIN",
+				subgroup = i <= 5 and 1 or 2,
+				role = i == 1 and "TANK" or "DAMAGER",
+				auras = {},
+			}
+			env:SetUnit(unit, info)
+			if i == 1 then
+				env:SetUnit("player", info)
+			end
+			table.insert(raidUnits, unit)
+		end
+		env:SetGroup("RAID", raidUnits)
+		LBB:OnEvent("GROUP_ROSTER_UPDATE")
+
+		LBB.MatrixFrame:OpenTab("BUFFS")
+		local mf = LBB.MatrixFrame
+		assert.are.equal(3, mf.paladinMaxScroll)
+		assert.are.equal(0, mf.paladinScrollOffset)
+		assert.is_true(mf.frame._paladinScrollBar:IsShown())
+		assert.is_true(mf.frame._paladinWheelArea:IsShown())
+
+		local function collectVisibleTexts()
+			local seen = {}
+			for i = 1, mf.fsUsed do
+				local fs = mf.fsPool[i]
+				if fs and fs:IsShown() and fs:GetText() then
+					seen[fs:GetText()] = true
+				end
+			end
+			return seen
+		end
+
+		-- Viewport shows Pally01..Pally05 and hides Pally06..Pally08
+		local visible = collectVisibleTexts()
+		assert.is_true(visible["Showing 1-5 of 8"])
+		for i = 1, 5 do
+			assert.is_true(visible[string.format("Pally%02d", i)])
+		end
+		for i = 6, 8 do
+			assert.is_nil(visible[string.format("Pally%02d", i)])
+		end
+
+		-- Ensure no rendered cell button spills below the Paladin viewport (y <= 384)
+		for _, cell in ipairs(mf.cells) do
+			local _, _, _, _, yOff = cell:GetPoint(1)
+			assert.is_true(math.abs(yOff or 0) <= 384)
+		end
+
+		-- Scroll down 1 step -> shows Pally02..Pally06
+		mf:ScrollPaladins(-1)
+		assert.are.equal(1, mf.paladinScrollOffset)
+		visible = collectVisibleTexts()
+		assert.is_true(visible["Showing 2-6 of 8"])
+		assert.is_nil(visible["Pally01"])
+		assert.is_true(visible["Pally02"])
+		assert.is_true(visible["Pally06"])
+		assert.is_nil(visible["Pally07"])
+
+		-- Refresh preserves current scroll offset
+		mf:Refresh()
+		assert.are.equal(1, mf.paladinScrollOffset)
+
+		-- Clamp high and low
+		mf:SetPaladinScrollOffset(99)
+		assert.are.equal(3, mf.paladinScrollOffset)
+		visible = collectVisibleTexts()
+		assert.is_true(visible["Showing 4-8 of 8"])
+		assert.is_nil(visible["Pally03"])
+		assert.is_true(visible["Pally04"])
+		assert.is_true(visible["Pally08"])
+
+		mf:SetPaladinScrollOffset(-5)
+		assert.are.equal(0, mf.paladinScrollOffset)
+
+		-- Switching tabs hides Paladin scroll controls
+		mf:OpenTab("TOTEMS")
+		assert.is_false(mf.frame._paladinScrollBar:IsShown())
+		assert.is_false(mf.frame._paladinWheelArea:IsShown())
+
+		-- Shrinking raid to 3 Paladins hides scrollbar and resets maxScroll
+		env:SetGroup("RAID", { "raid1", "raid2", "raid3" })
+		LBB:OnEvent("GROUP_ROSTER_UPDATE")
+		mf:OpenTab("BUFFS")
+		assert.are.equal(0, mf.paladinMaxScroll)
+		assert.are.equal(0, mf.paladinScrollOffset)
+		assert.is_false(mf.frame._paladinScrollBar:IsShown())
+		assert.is_false(mf.frame._paladinWheelArea:IsShown())
+	end)
 end)
