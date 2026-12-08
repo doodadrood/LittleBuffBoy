@@ -432,7 +432,7 @@ local function solvePaladins(roster, capabilitiesByCaster, assignments, options)
 		end
 	end
 
-	-- Oath of Light: 1-hour tank healing buff (auto-assign to tanks unless TANK role buff is already assigned)
+	-- Oath of Light: 1-hour tank healing buff (1 active target per Paladin; auto-assign to tanks unless TANK role buff is already assigned)
 	local oathCasters = sortCastersForFamily(filterKnowsFamily(paladins, "OATH_OF_LIGHT"), "OATH_OF_LIGHT")
 	if #oathCasters > 0 then
 		local tankRoleEntry = assignments.GetRoleBuff and assignments:GetRoleBuff("OATH_OF_LIGHT", "TANK")
@@ -443,9 +443,46 @@ local function solvePaladins(roster, capabilitiesByCaster, assignments, options)
 					table_insert(targets, m)
 				end
 			end
-			for idx, target in ipairs(targets) do
-				local caster = oathCasters[((idx - 1) % #oathCasters) + 1]
-				assignTargetIfUnlocked(assignments, "OATH_OF_LIGHT", target.name, caster.name, preserveExisting)
+			table_sort(targets, function(a, b)
+				if (a.isMainTank and true or false) ~= (b.isMainTank and true or false) then
+					return a.isMainTank and true or false
+				end
+				return (a.name or "") < (b.name or "")
+			end)
+
+			local assignedCasters = {}
+			local assignedTargets = {}
+			local existingMap = assignments.targetBuffs and assignments.targetBuffs["OATH_OF_LIGHT"]
+			if existingMap then
+				for targetName, entry in pairs(existingMap) do
+					if entry and (entry.locked or (preserveExisting and entry.caster ~= nil)) then
+						if entry.caster then
+							assignedCasters[entry.caster] = true
+						end
+						if entry.locked or entry.caster then
+							assignedTargets[targetName] = true
+						end
+					end
+				end
+			end
+
+			local availableCasters = {}
+			for _, c in ipairs(oathCasters) do
+				if not assignedCasters[c.name] then
+					table_insert(availableCasters, c)
+				end
+			end
+
+			local availableTargets = {}
+			for _, t in ipairs(targets) do
+				if not assignedTargets[t.name] then
+					table_insert(availableTargets, t)
+				end
+			end
+
+			local pairCount = math.min(#availableCasters, #availableTargets)
+			for idx = 1, pairCount do
+				assignTargetIfUnlocked(assignments, "OATH_OF_LIGHT", availableTargets[idx].name, availableCasters[idx].name, preserveExisting)
 			end
 		end
 	end

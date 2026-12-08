@@ -357,23 +357,49 @@ describe("All-Class Personal Self-Buffs & Role-Based Target Buffs", function()
 		assert.are.equal(1319999, vec.buffs.OATH_OF_LIGHT.bestSingleID)
 		assert.are.equal(3600, LBB.Catalog.BUFF_FAMILIES.OATH_OF_LIGHT.defaultDuration)
 
-		-- Negotiator auto-assigns Oath of Light to both tanks, not the Mage
+		-- Negotiator auto-assigns Oath of Light to 1 tank (prioritizing Main Tank Aegis), not Shieldwall or Jaina
 		local oathEval = LBB.BuffStrip.lastEvals["TARGET:OATH_OF_LIGHT"]
 		assert.is_not_nil(oathEval)
-		assert.are.equal(2, oathEval.totalEligible)
-		assert.are.equal(2, oathEval.missingCount)
-		assert.is_not_nil(LBB.Assignments:GetTargetBuff("OATH_OF_LIGHT", "Shieldwall"))
+		assert.are.equal(1, oathEval.totalEligible)
+		assert.are.equal(1, oathEval.missingCount)
 		assert.is_not_nil(LBB.Assignments:GetTargetBuff("OATH_OF_LIGHT", "Aegis"))
+		assert.is_nil(LBB.Assignments:GetTargetBuff("OATH_OF_LIGHT", "Shieldwall"))
 		assert.is_nil(LBB.Assignments:GetTargetBuff("OATH_OF_LIGHT", "Jaina"))
 
-		-- Role-scoped TANK assignment also tracks both LFG Tank and Raid Main Tank
+		-- Manually assigning Oath of Light to Shieldwall moves Uther's single-target assignment off Aegis
+		LBB.Assignments:SetTargetBuff("OATH_OF_LIGHT", "Shieldwall", "Uther", true)
+		assert.is_not_nil(LBB.Assignments:GetTargetBuff("OATH_OF_LIGHT", "Shieldwall"))
+		assert.is_nil(LBB.Assignments:GetTargetBuff("OATH_OF_LIGHT", "Aegis"))
+
+		-- Adding a second Oath Paladin pairs Uther (locked to Shieldwall) and Tirion (Aegis) 1-to-1
+		local capsByCaster = {
+			Uther = vec,
+			Tirion = {
+				name = "Tirion",
+				class = "PALADIN",
+				guid = "GUID-Tirion",
+				buffs = {
+					OATH_OF_LIGHT = { known = true, bestSingleID = 1319999, talentRank = 0, priority = 100 },
+				},
+			},
+		}
+		local twoPaladinRoster = {}
+		for _, m in ipairs(LBB.Assignments.roster) do
+			table.insert(twoPaladinRoster, m)
+		end
+		table.insert(twoPaladinRoster, { name = "Tirion", class = "PALADIN", subgroup = 1, role = "HEALER" })
+		LBB.Negotiator.Solve(twoPaladinRoster, capsByCaster, LBB.Assignments, {})
+		assert.are.equal("Uther", LBB.Assignments:GetTargetBuff("OATH_OF_LIGHT", "Shieldwall").caster)
+		assert.are.equal("Tirion", LBB.Assignments:GetTargetBuff("OATH_OF_LIGHT", "Aegis").caster)
+
+		-- Role-scoped TANK assignment also caps Oath of Light to 1 tank (Main Tank Aegis)
 		LBB.Assignments:ClearAll(false, false)
 		LBB.Assignments:SetRoleBuff("OATH_OF_LIGHT", "TANK", "Uther", true)
 		LBB:RefreshUI()
 		local roleEval = LBB.BuffStrip.lastEvals["TARGET:OATH_OF_LIGHT"]
 		assert.is_not_nil(roleEval)
-		assert.are.equal(2, roleEval.totalEligible)
-		assert.are.equal(2, roleEval.missingCount)
+		assert.are.equal(1, roleEval.totalEligible)
+		assert.are.equal(1, roleEval.missingCount)
 	end)
 
 	it("resumes tracking personal self-buffs after death and revive without requiring /reload", function()

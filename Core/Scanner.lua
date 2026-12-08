@@ -1003,6 +1003,23 @@ local function collectDutyTargets(duty, roster)
 				table_insert(targets, m)
 			end
 		end
+		local fam = Catalog.GetFamily(duty.familyID)
+		if fam and fam.maxTargetsPerCaster == 1 and #targets > 1 then
+			table_sort(targets, function(a, b)
+				local aExplicit = allowedNames[a.name] == true
+				local bExplicit = allowedNames[b.name] == true
+				if aExplicit ~= bExplicit then
+					return aExplicit
+				end
+				local aMT = a.isMainTank and true or false
+				local bMT = b.isMainTank and true or false
+				if aMT ~= bMT then
+					return aMT
+				end
+				return (a.name or "") < (b.name or "")
+			end)
+			targets = { targets[1] }
+		end
 	end
 
 	return targets

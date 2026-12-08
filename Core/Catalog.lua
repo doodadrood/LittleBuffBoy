@@ -458,6 +458,7 @@ Catalog.BUFF_FAMILIES = {
 		icon = 135959, -- Spell_Holy_PowerInfusion (overridden by live spellbook icon when known)
 		scope = "TARGET",
 		targetFilter = "TANK",
+		maxTargetsPerCaster = 1,
 		defaultDuration = 3600,
 		discoverByName = true,
 		singleRanks = {},

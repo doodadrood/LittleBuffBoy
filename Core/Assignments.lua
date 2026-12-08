@@ -566,6 +566,14 @@ function Assignments:SetTargetBuff(familyID, targetName, casterName, locked)
 		end
 		return
 	end
+	local fam = LBB.Catalog and LBB.Catalog.GetFamily and LBB.Catalog.GetFamily(familyID)
+	if fam and fam.maxTargetsPerCaster == 1 then
+		for otherTarget, entry in pairs(self.targetBuffs[familyID]) do
+			if otherTarget ~= targetName and entry and entry.caster == casterName then
+				self.targetBuffs[familyID][otherTarget] = nil
+			end
+		end
+	end
 	self.targetBuffs[familyID][targetName] = {
 		caster = casterName,
 		locked = locked and true or false,
