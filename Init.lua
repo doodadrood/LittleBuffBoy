@@ -19,7 +19,7 @@ local DEFAULTS = {
 	refreshThreshold = 180, -- 3 minutes
 	groupThreshold = 2,
 	showRaidIndicators = true,
-	autoNegotiate = true,
+	autoNegotiate = false,
 	autoRememberTracking = true,
 	freeAssign = false,
 	minimap = {
@@ -70,6 +70,28 @@ function LBB:RefreshUI()
 	if self.Options and self.Options.frame and self.Options.frame:IsShown() then
 		self.Options:Refresh()
 	end
+end
+
+function LBB:IsAutoAssignEnabled()
+	return self.CharDB ~= nil and self.CharDB.autoAssign == true
+end
+
+function LBB:SetAutoAssignEnabled(enabled, runNow)
+	if not self.CharDB then
+		_G.LittleBuffBoyCharDB = _G.LittleBuffBoyCharDB or {}
+		self.CharDB = _G.LittleBuffBoyCharDB
+	end
+	local state = enabled and true or false
+	self.CharDB.autoAssign = state
+	if self.DB then
+		self.DB.autoNegotiate = state
+	end
+	if state and runNow then
+		self:RunNegotiator(true, { forceFresh = true })
+	else
+		self:RefreshUI()
+	end
+	return state
 end
 
 function LBB:RunNegotiator(broadcastReneg, opts)
@@ -124,9 +146,18 @@ function LBB:RunNegotiator(broadcastReneg, opts)
 	self.Assignments:SaveToCharDB()
 
 	if broadcastReneg then
+		local now = self.Compat.GetTime()
+		if not self._lastPeerRequestAt or (now - self._lastPeerRequestAt) >= 3 then
+			self.Comms:SendRequest()
+			self._lastPeerRequestAt = now
+		end
 		self.Comms:BroadcastRenegotiate()
 		if not ppYield then
-			self.Comms:SendPLPWRSelf()
+			if self.Comms.BroadcastPLPWRNegotiatedAssignments then
+				self.Comms:BroadcastPLPWRNegotiatedAssignments(self.Assignments, self.Capabilities)
+			else
+				self.Comms:SendPLPWRSelf()
+			end
 		end
 	end
 	self:RefreshUI()
@@ -228,8 +259,34 @@ function LBB:HandleSlashCommand(rawMsg)
 	elseif cmd == "lock" then
 		self:ToggleLock()
 	elseif cmd == "auto" then
-		self:RunNegotiator(true, { forceFresh = true })
-		self:Print("Auto-negotiated buff assignments.")
+		local argLower = string_lower(rest)
+		if argLower == "on" or argLower == "enable" then
+			self:SetAutoAssignEnabled(true, true)
+			self:Print("Auto-Assign enabled (will auto-negotiate raid & class buffs).")
+		elseif argLower == "off" or argLower == "disable" then
+			self:SetAutoAssignEnabled(false, false)
+			self:Print("Auto-Assign disabled (manual mode).")
+		elseif argLower == "toggle" then
+			local nextOn = not self:IsAutoAssignEnabled()
+			self:SetAutoAssignEnabled(nextOn, nextOn)
+			self:Print(nextOn and "Auto-Assign enabled." or "Auto-Assign disabled.")
+		else
+			self:RunNegotiator(true, { forceFresh = true })
+			self:Print("Ran deterministic buff assignment (preserving locked cells).")
+		end
+	elseif cmd == "announce" then
+		if self.ReminderPill and self.ReminderPill.AnnounceToRaid then
+			local argLower = string_lower(rest)
+			local mode = "ALL"
+			if argLower == "paladins" or argLower == "paladin" or argLower == "pally" then
+				mode = "PALADINS"
+			elseif argLower == "groups" or argLower == "group" or argLower == "raid" then
+				mode = "GROUPS"
+			elseif argLower == "missing" then
+				mode = "MISSING"
+			end
+			self.ReminderPill:AnnounceToRaid(mode)
+		end
 	elseif cmd == "reset" then
 		self:ResetAssignments()
 	elseif cmd == "status" then
@@ -307,7 +364,7 @@ function LBB:HandleSlashCommand(rawMsg)
 			self:RefreshUI()
 		end
 	else
-		self:Print("Commands: /lbb [ui | self | roles | lock | auto | reset | preset | scale | minimap | status | nudge | sync | rf | seal | options]")
+		self:Print("Commands: /lbb [ui | self | roles | lock | auto [on|off] | announce | reset | preset | scale | minimap | status | nudge | sync | rf | seal | options]")
 	end
 end
 
@@ -321,7 +378,7 @@ function LBB:OnEvent(event, ...)
 			self.Assignments:LoadFromCharDB(self.Comms:IsPallyPowerLoaded())
 			self.Comms:OnChange(function(reason)
 				if reason == "CAP" or reason == "RENEG" or reason == "PLPWR_SELF" then
-					if self.DB.autoNegotiate ~= false then
+					if self:IsAutoAssignEnabled() then
 						self:RunNegotiator(false)
 					else
 						self:RefreshUI()
@@ -351,9 +408,10 @@ function LBB:OnEvent(event, ...)
 			self.MinimapButton:Init()
 		end
 		self.Assignments:RefreshRosterFromGame()
+		self._lastGroupRosterCount = #self.Assignments.roster
 		self.Capabilities:ScanPlayer()
 		self.Tracking:Refresh({ clearDismiss = true })
-		if self.DB and self.DB.autoNegotiate ~= false then
+		if self:IsAutoAssignEnabled() then
 			self:RunNegotiator(false)
 		end
 		if self.ReminderPill then
@@ -361,6 +419,7 @@ function LBB:OnEvent(event, ...)
 		end
 		self.Comms:BroadcastCapabilities()
 		self.Comms:SendRequest()
+		self._lastPeerRequestAt = self.Compat.GetTime()
 		if not self.Comms:IsPallyPowerLoaded() then
 			self.Comms:SendPLPWRSelf()
 		end
@@ -370,20 +429,32 @@ function LBB:OnEvent(event, ...)
 
 	if event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ROLES_ASSIGNED" then
 		self.Assignments:RefreshRosterFromGame()
-		if self.DB and self.DB.autoNegotiate ~= false then
+		if self:IsAutoAssignEnabled() then
 			self:RunNegotiator(false)
 		end
 		if self.ReminderPill then
 			self.ReminderPill:UpdateProtPrompt()
 		end
 		self.Comms:BroadcastCapabilities()
+		local curCount = #self.Assignments.roster
+		local prevCount = self._lastGroupRosterCount or 0
+		self._lastGroupRosterCount = curCount
+		local channel = self.Compat.GetGroupChannel()
+		local now = self.Compat.GetTime()
+		if channel and (curCount > prevCount or not self._lastPeerRequestAt or (now - self._lastPeerRequestAt) >= 5) then
+			self.Comms:SendRequest()
+			self._lastPeerRequestAt = now
+			if not self.Comms:IsPallyPowerLoaded() then
+				self.Comms:SendPLPWRSelf()
+			end
+		end
 		self:RefreshUI()
 		return
 	end
 
 	if event == "SPELLS_CHANGED" then
 		self.Capabilities:ScanPlayer()
-		if self.DB and self.DB.autoNegotiate ~= false then
+		if self:IsAutoAssignEnabled() then
 			self:RunNegotiator(false)
 		end
 		self.Comms:BroadcastCapabilities()

@@ -105,11 +105,75 @@ local function collectActiveClasses(roster)
 	return list
 end
 
+local BASELINE_CLASS_BUFFS = {
+	PRIEST  = { "FORTITUDE", "SHADOW_PROT" },
+	DRUID   = { "MOTW", "THORNS" },
+	MAGE    = { "INTELLECT" },
+	PALADIN = { "BOW", "BOM", "BOK" },
+	WARRIOR = { "BATTLE_SHOUT" },
+	WARLOCK = { "BLOOD_PACT", "SOULSTONE" },
+}
+
+local function buildInferredRosterVector(member)
+	if not member or not member.name or not member.class then
+		return nil
+	end
+	local Catalog = LBB.Catalog
+	local buffs = {}
+	for _, famID in ipairs(BASELINE_CLASS_BUFFS[member.class] or {}) do
+		local fam = Catalog and Catalog.GetFamily and Catalog.GetFamily(famID)
+		buffs[famID] = {
+			familyID = famID,
+			known = true,
+			bestSingleRank = 1,
+			bestSingleName = fam and fam.name or famID,
+			bestGroupName = fam and fam.groupName or nil,
+			hasGroup = fam and fam.groupName ~= nil or false,
+			talentRank = 0,
+			priorityScore = 50,
+			icon = fam and fam.icon or nil,
+		}
+	end
+
+	local auras = {}
+	if member.class == "PALADIN" then
+		for aid = 1, 6 do
+			local def = Catalog and Catalog.PALADIN_AURAS and Catalog.PALADIN_AURAS[aid]
+			if def then
+				auras[aid] = { auraID = aid, id = def.id, name = def.name, icon = def.icon, rank = 1 }
+			end
+		end
+	end
+
+	local totems = {}
+	if member.class == "SHAMAN" then
+		totems = {
+			EARTH = { STRENGTH_OF_EARTH = { id = "STRENGTH_OF_EARTH" }, STONESKIN = { id = "STONESKIN" }, TREMOR = { id = "TREMOR" } },
+			FIRE  = { FLAMETONGUE = { id = "FLAMETONGUE" }, SEARING = { id = "SEARING" }, FROST_RES_TOTEM = { id = "FROST_RES_TOTEM" } },
+			WATER = { MANA_SPRING = { id = "MANA_SPRING" }, HEALING_STREAM = { id = "HEALING_STREAM" } },
+			AIR   = { WINDFURY = { id = "WINDFURY" }, GRACE_OF_AIR = { id = "GRACE_OF_AIR" }, TRANQUIL_AIR = { id = "TRANQUIL_AIR" } },
+		}
+	end
+
+	return {
+		name = member.name,
+		guid = member.guid or member.name,
+		class = member.class,
+		source = "ROSTER",
+		buffs = buffs,
+		auras = auras,
+		totems = totems,
+	}
+end
+
 local function collectCastersByClass(roster, capabilitiesByCaster, classToken)
 	local list = {}
 	for _, m in ipairs(roster) do
 		if m.class == classToken then
 			local vec = capabilitiesByCaster[m.name]
+			if not vec and m.online ~= false then
+				vec = buildInferredRosterVector(m)
+			end
 			if vec then
 				table_insert(list, {
 					name = m.name,
@@ -346,7 +410,99 @@ local function solveMages(roster, capabilitiesByCaster, assignments, preserveExi
 	end
 end
 
--- 4. Paladins: talent-prioritized non-overlapping Blessings + party Auras (unless yielded to PallyPower)
+-- 4. Paladins: role/spec-aware Forever Blessings + minority-role overrides + party-role Auras
+function Negotiator.DetectMemberSpecRole(member, capabilitiesByCaster)
+	if not member then
+		return "MELEE_DPS"
+	end
+	if member.isMainTank or member.role == "TANK" then
+		return "TANK"
+	end
+	if member.role == "HEALER" then
+		return "HEALER"
+	end
+	if member.specHint and member.specHint ~= "" then
+		return member.specHint
+	end
+
+	-- Safe out-of-combat spec cues from cached scan auras
+	local auraCache = LBB.Scanner and LBB.Scanner.auraCache
+	if auraCache then
+		local key = member.guid or member.unit or member.name
+		local cached = (key and auraCache[key]) or (member.name and auraCache[member.name])
+		local byName = cached and cached.byName
+		if byName then
+			if byName["Shadowform"] or byName["Moonkin Form"] then
+				return "CASTER_DPS"
+			elseif byName["Dire Bear Form"] or byName["Bear Form"] or byName["Righteous Fury"] or byName["Defensive Stance"] then
+				return "TANK"
+			elseif byName["Cat Form"] then
+				return "MELEE_DPS"
+			end
+		end
+	end
+
+	local cls = member.class
+	if cls == "WARRIOR" or cls == "ROGUE" then
+		return "MELEE_DPS"
+	elseif cls == "HUNTER" then
+		return "RANGED_DPS"
+	elseif cls == "MAGE" or cls == "WARLOCK" then
+		return "CASTER_DPS"
+	elseif cls == "PRIEST" then
+		return (member.role == "DAMAGER") and "CASTER_DPS" or "HEALER"
+	elseif cls == "DRUID" or cls == "PALADIN" or cls == "SHAMAN" then
+		return (member.role == "DAMAGER") and "MELEE_DPS" or "HEALER"
+	end
+	return "MELEE_DPS"
+end
+
+local function buildClassMajorityPriorities(cls, classMembers, capabilitiesByCaster, Catalog)
+	local base = Catalog.PALADIN_CLASS_PRIORITIES[cls] or { "BOK", "BOW", "BOM" }
+	if not classMembers or #classMembers == 0 then
+		return base
+	end
+
+	local topCounts = {}
+	local topOrder = {}
+	local roleWeight = { TANK = 3, HEALER = 2 }
+	local bestList = base
+	local bestScore = -1
+
+	for _, m in ipairs(classMembers) do
+		local roleArch = Negotiator.DetectMemberSpecRole(m, capabilitiesByCaster)
+		local prios = Catalog.GetPaladinBlessingPriorities(cls, roleArch)
+		local topFam = prios[1]
+		if topFam then
+			topCounts[topFam] = (topCounts[topFam] or 0) + 1
+			if not topOrder[topFam] then
+				topOrder[topFam] = prios
+			end
+			local score = (topCounts[topFam] * 10) + (roleWeight[roleArch] or 1)
+			if score > bestScore then
+				bestScore = score
+				bestList = prios
+			end
+		end
+	end
+
+	local merged = {}
+	local seen = {}
+	for _, famID in ipairs(bestList) do
+		if not seen[famID] then
+			seen[famID] = true
+			table_insert(merged, famID)
+		end
+	end
+	for _, famID in ipairs(base) do
+		if not seen[famID] then
+			seen[famID] = true
+			table_insert(merged, famID)
+		end
+	end
+	return merged
+end
+
 local function solvePaladins(roster, capabilitiesByCaster, assignments, options)
 	if options and options.pallyPowerYield then
 		return
@@ -358,11 +514,21 @@ local function solvePaladins(roster, capabilitiesByCaster, assignments, options)
 
 	local Catalog = LBB.Catalog
 	local activeClasses = collectActiveClasses(roster)
-
 	local preserveExisting = options and options.preserveExisting and true or false
-	-- For each class present in raid/party, assign distinct blessings across Paladins by talent priority
+
+	-- Group roster members by class so we can pick majority class priorities & minority-role overrides
+	local membersByClass = {}
+	for _, m in ipairs(roster) do
+		if m.class then
+			membersByClass[m.class] = membersByClass[m.class] or {}
+			table_insert(membersByClass[m.class], m)
+		end
+	end
+
+	-- For each class present in raid/party, assign distinct Forever-valid blessings across Paladins by talent priority
 	for _, cls in ipairs(activeClasses) do
-		local priorities = Catalog.PALADIN_CLASS_PRIORITIES[cls] or { "BOK", "BOW", "BOM", "BOSALV", "BOL", "BOSANC" }
+		local classMembers = membersByClass[cls] or {}
+		local priorities = buildClassMajorityPriorities(cls, classMembers, capabilitiesByCaster, Catalog)
 		local usedBlessings = {}
 		local assignedPaladins = {}
 
@@ -379,7 +545,8 @@ local function solvePaladins(roster, capabilitiesByCaster, assignments, options)
 
 		-- Assign remaining blessings in priority order, picking the highest-talent Paladin for each blessing
 		for _, famID in ipairs(priorities) do
-			if not usedBlessings[famID] then
+			local famDef = Catalog.GetFamily(famID)
+			if not usedBlessings[famID] and not (famDef and famDef.deprecatedInForever) then
 				local candidates = {}
 				for _, p in ipairs(paladins) do
 					if not assignedPaladins[p.name] and p.vec and p.vec.buffs and p.vec.buffs[famID] and p.vec.buffs[famID].known then
@@ -395,16 +562,102 @@ local function solvePaladins(roster, capabilitiesByCaster, assignments, options)
 				end
 			end
 		end
+
+		-- Auto-add unlocked Per-Player Overrides for minority roles whose top blessing isn't covered class-wide
+		for _, m in ipairs(classMembers) do
+			if m.name then
+				local hasExistingOv = false
+				for _, p in ipairs(paladins) do
+					local ov = assignments.GetPaladinNormalOverride and assignments:GetPaladinNormalOverride(p.name, m.name)
+					if ov and (ov.locked or preserveExisting) then
+						hasExistingOv = true
+						break
+					end
+				end
+				if not hasExistingOv then
+					local roleArch = Negotiator.DetectMemberSpecRole(m, capabilitiesByCaster)
+					local memberPrios = Catalog.GetPaladinBlessingPriorities(cls, roleArch)
+					local wantedFam = nil
+					for _, famID in ipairs(memberPrios) do
+						local famDef = Catalog.GetFamily(famID)
+						if not (famDef and famDef.deprecatedInForever) then
+							for _, p in ipairs(paladins) do
+								if p.vec and p.vec.buffs and p.vec.buffs[famID] and p.vec.buffs[famID].known then
+									wantedFam = famID
+									break
+								end
+							end
+							if wantedFam then
+								break
+							end
+						end
+					end
+
+					if wantedFam and not usedBlessings[wantedFam] then
+						-- Pick a Paladin who knows wantedFam, preferring one whose class buff on cls is least needed by this member
+						local rankInMember = {}
+						for idx, fid in ipairs(memberPrios) do
+							rankInMember[fid] = idx
+						end
+						local candidates = {}
+						for _, p in ipairs(paladins) do
+							if p.vec and p.vec.buffs and p.vec.buffs[wantedFam] and p.vec.buffs[wantedFam].known then
+								table_insert(candidates, p)
+							end
+						end
+						if #candidates > 0 then
+							local ordered = sortCastersForFamily(candidates, wantedFam)
+							local bestP = ordered[1]
+							local bestKeepRank = -1
+							for _, p in ipairs(ordered) do
+								local cb = assignments:GetClassBuff(p.name, cls)
+								local curFam = cb and cb.familyID
+								local r = curFam and (rankInMember[curFam] or 99) or 100
+								if r > bestKeepRank then
+									bestKeepRank = r
+									bestP = p
+								end
+							end
+							if bestP and assignments.SetPaladinNormalOverride then
+								assignments:SetPaladinNormalOverride(bestP.name, m.name, cls, wantedFam, false)
+							end
+						end
+					end
+				end
+			end
+		end
 	end
 
-	-- Paladin Auras per party (non-overlapping)
+	-- Paladin Auras per party (non-overlapping, party-role-aware)
 	local paladinsBySubgroup = {}
 	for _, p in ipairs(paladins) do
 		paladinsBySubgroup[p.subgroup] = paladinsBySubgroup[p.subgroup] or {}
 		table_insert(paladinsBySubgroup[p.subgroup], p)
 	end
-	local auraPriority = { 1, 3, 2, 7, 4, 5, 6 } -- Devo, Conc, Ret, Sanctity, Resistance auras
-	for _, groupPaladins in pairs(paladinsBySubgroup) do
+	for sg, groupPaladins in pairs(paladinsBySubgroup) do
+		local hasTank = false
+		local casterCount, meleeCount = 0, 0
+		for _, m in ipairs(roster) do
+			if (m.subgroup or 1) == sg then
+				local arch = Negotiator.DetectMemberSpecRole(m, capabilitiesByCaster)
+				if arch == "TANK" then
+					hasTank = true
+				elseif arch == "HEALER" or arch == "CASTER_DPS" then
+					casterCount = casterCount + 1
+				else
+					meleeCount = meleeCount + 1
+				end
+			end
+		end
+		local auraPriority
+		if hasTank then
+			auraPriority = { 1, 3, 2, 7, 4, 5, 6 } -- Devotion #1 for tank parties
+		elseif casterCount >= meleeCount then
+			auraPriority = { 3, 1, 2, 7, 4, 5, 6 } -- Concentration #1 for healer/caster parties
+		else
+			auraPriority = { 7, 2, 1, 3, 4, 5, 6 } -- Sanctity / Retribution #1 for melee parties
+		end
+
 		local usedAuras = {}
 		for _, p in ipairs(groupPaladins) do
 			local existing = assignments:GetPaladinAura(p.name)

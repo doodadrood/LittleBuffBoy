@@ -372,6 +372,7 @@ Catalog.BUFF_FAMILIES = {
 		class = "PALADIN",
 		isBlessing = true,
 		pallyPowerID = 4,
+		deprecatedInForever = true,
 		name = "Blessing of Salvation",
 		groupName = "Greater Blessing of Salvation",
 		shortName = "Salv",
@@ -874,18 +875,68 @@ for cls, slotList in pairs(Catalog.PERSONAL_SLOTS) do
 	end
 end
 
--- Paladin class blessing priority templates
+-- Paladin class & role/spec blessing priority templates (WoW: Forever valid blessings)
+Catalog.FOREVER_PALADIN_BLESSINGS = { "BOW", "BOM", "BOK" }
+Catalog.OPTIONAL_PALADIN_BLESSINGS = { "BOL", "BOSANC" }
+
 Catalog.PALADIN_CLASS_PRIORITIES = {
-	WARRIOR = { "BOK", "BOM", "BOL", "BOSANC", "BOSALV" },
-	ROGUE   = { "BOK", "BOM", "BOSALV", "BOL", "BOSANC" },
-	PRIEST  = { "BOK", "BOW", "BOSALV", "BOL", "BOSANC" },
-	DRUID   = { "BOK", "BOW", "BOM", "BOSALV", "BOL", "BOSANC" },
-	PALADIN = { "BOK", "BOW", "BOM", "BOSALV", "BOL", "BOSANC" },
-	HUNTER  = { "BOK", "BOM", "BOW", "BOSALV", "BOL" },
-	MAGE    = { "BOK", "BOW", "BOSALV", "BOL", "BOSANC" },
-	WARLOCK = { "BOK", "BOW", "BOSALV", "BOL", "BOSANC" },
-	SHAMAN  = { "BOK", "BOW", "BOM", "BOSALV", "BOL", "BOSANC" },
+	WARRIOR = { "BOM", "BOK", "BOL", "BOSANC" },
+	ROGUE   = { "BOM", "BOK", "BOL", "BOSANC" },
+	PRIEST  = { "BOW", "BOK", "BOL", "BOSANC" },
+	DRUID   = { "BOW", "BOK", "BOM", "BOL", "BOSANC" },
+	PALADIN = { "BOW", "BOK", "BOM", "BOL", "BOSANC" },
+	HUNTER  = { "BOM", "BOK", "BOW", "BOL", "BOSANC" },
+	MAGE    = { "BOW", "BOK", "BOL", "BOSANC" },
+	WARLOCK = { "BOK", "BOW", "BOL", "BOSANC" },
+	SHAMAN  = { "BOW", "BOK", "BOM", "BOL", "BOSANC" },
 }
+
+Catalog.PALADIN_ROLE_PRIORITIES = {
+	WARRIOR = {
+		TANK       = { "BOK", "BOM", "BOSANC", "BOL" },
+		MELEE_DPS  = { "BOM", "BOK", "BOL", "BOSANC" },
+	},
+	ROGUE = {
+		MELEE_DPS  = { "BOM", "BOK", "BOL", "BOSANC" },
+	},
+	HUNTER = {
+		RANGED_DPS = { "BOM", "BOK", "BOW", "BOL", "BOSANC" },
+	},
+	PRIEST = {
+		HEALER     = { "BOW", "BOK", "BOL", "BOSANC" },
+		CASTER_DPS = { "BOW", "BOK", "BOL", "BOSANC" },
+	},
+	MAGE = {
+		CASTER_DPS = { "BOW", "BOK", "BOL", "BOSANC" },
+	},
+	WARLOCK = {
+		CASTER_DPS = { "BOK", "BOW", "BOL", "BOSANC" },
+	},
+	DRUID = {
+		TANK       = { "BOK", "BOM", "BOSANC", "BOL" },
+		HEALER     = { "BOW", "BOK", "BOL", "BOSANC" },
+		MELEE_DPS  = { "BOK", "BOM", "BOW", "BOL", "BOSANC" },
+		CASTER_DPS = { "BOW", "BOK", "BOL", "BOSANC" },
+	},
+	PALADIN = {
+		TANK       = { "BOK", "BOW", "BOM", "BOSANC", "BOL" },
+		HEALER     = { "BOW", "BOK", "BOL", "BOSANC" },
+		MELEE_DPS  = { "BOM", "BOK", "BOW", "BOL", "BOSANC" },
+	},
+	SHAMAN = {
+		HEALER     = { "BOW", "BOK", "BOL", "BOSANC" },
+		MELEE_DPS  = { "BOM", "BOK", "BOW", "BOL", "BOSANC" },
+		CASTER_DPS = { "BOW", "BOK", "BOL", "BOSANC" },
+	},
+}
+
+function Catalog.GetPaladinBlessingPriorities(classToken, roleArchetype)
+	local byRole = roleArchetype and Catalog.PALADIN_ROLE_PRIORITIES[classToken]
+	if byRole and byRole[roleArchetype] then
+		return byRole[roleArchetype]
+	end
+	return Catalog.PALADIN_CLASS_PRIORITIES[classToken] or { "BOK", "BOW", "BOM" }
+end
 
 -- Shaman Totems (4 elements)
 Catalog.TOTEM_ELEMENTS = { "EARTH", "FIRE", "WATER", "AIR" }

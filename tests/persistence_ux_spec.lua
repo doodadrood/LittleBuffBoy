@@ -65,7 +65,8 @@ describe("Persistence, Smart Raid Re-Negotiation, Presets, Auto-Buff, Apply-All 
 		LBB.Assignments:SetPaladinAura("Uther Light", 2, true)
 		LBB.Assignments:SaveToCharDB()
 
-		-- Join a NEW multi-caster raid with a higher-Imp-Might Paladin (Tirion)
+		-- Enable Auto-Assign, then join a NEW multi-caster raid with a higher-Imp-Might Paladin (Tirion)
+		LBB:SetAutoAssignEnabled(true, false)
 		env:SetUnit("raid1", env.state.units["player"])
 		env:SetUnit("raid2", { name = "Tirion Fordring", class = "PALADIN", subgroup = 1, role = "DAMAGER" })
 		env:SetUnit("raid3", { name = "Tank Warrior", class = "WARRIOR", subgroup = 1, role = "TANK" })
@@ -87,8 +88,8 @@ describe("Persistence, Smart Raid Re-Negotiation, Presets, Auto-Buff, Apply-All 
 		assert.are.equal("BOK", LBB.Assignments:GetClassBuff("Uther Light", "WARRIOR").familyID)
 		assert.are.equal("BOM", LBB.Assignments:GetClassBuff("Tirion Fordring", "WARRIOR").familyID)
 
-		-- Now customize Uther's Warrior blessing to Salvation in THIS raid & simulate /reload in SAME raid
-		LBB.Assignments:SetClassBuff("Uther Light", "WARRIOR", "BOSALV", true)
+		-- Now customize Uther's Warrior blessing to Wisdom in THIS raid & simulate /reload in SAME raid
+		LBB.Assignments:SetClassBuff("Uther Light", "WARRIOR", "BOW", true)
 		LBB.Assignments:SaveToCharDB()
 
 		-- Reload in same raid
@@ -100,7 +101,7 @@ describe("Persistence, Smart Raid Re-Negotiation, Presets, Auto-Buff, Apply-All 
 		env:SetUnit("raid3", { name = "Tank Warrior", class = "WARRIOR", subgroup = 1, role = "TANK" })
 		env:SetGroup("RAID", { "raid1", "raid2", "raid3" })
 		env:SetKnownSpell(20217, "Blessing of Kings", 135995)
-		env:SetKnownSpell(1038, "Blessing of Salvation", 135967)
+		env:SetKnownSpell(25290, "Blessing of Wisdom", 135970)
 		LBB = env:LoadFullAddon()
 		LBB:OnEvent("ADDON_LOADED", "LittleBuffBoy")
 		LBB.Capabilities:SetPeerVector("Tirion Fordring", {
@@ -111,8 +112,8 @@ describe("Persistence, Smart Raid Re-Negotiation, Presets, Auto-Buff, Apply-All 
 		})
 		LBB:OnEvent("PLAYER_ENTERING_WORLD")
 
-		-- Same raid signature -> customized Salvation stays intact!
-		assert.are.equal("BOSALV", LBB.Assignments:GetClassBuff("Uther Light", "WARRIOR").familyID)
+		-- Same raid signature -> customized Wisdom stays intact!
+		assert.are.equal("BOW", LBB.Assignments:GetClassBuff("Uther Light", "WARRIOR").familyID)
 	end)
 
 	it("saves, loads, and deletes named Presets (including blessings, aura, RF, and Seal)", function()

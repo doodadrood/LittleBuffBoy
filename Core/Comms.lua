@@ -612,6 +612,107 @@ function Comms:SendPLPWRSelf(target)
 	return true
 end
 
+function Comms:IsLocalAuthorizedForPLPWR(targetPally)
+	local myName = LBB.Capabilities and LBB.Capabilities.playerVector and LBB.Capabilities.playerVector.name
+		or LBB.Compat.GetFullUnitName("player")
+	if targetPally and myName and targetPally == myName then
+		return true
+	end
+	local rosterEntry = myName and LBB.Assignments and LBB.Assignments.rosterByName and LBB.Assignments.rosterByName[myName]
+	if rosterEntry and (rosterEntry.isLeader or rosterEntry.isAssist) then
+		return true
+	end
+	if targetPally and self.freeAssign and self.freeAssign[targetPally] then
+		return true
+	end
+	if LBB.DB and LBB.DB.freeAssign then
+		return true
+	end
+	return false
+end
+
+function Comms:BroadcastPLPWRNegotiatedAssignments(assignments, capabilities)
+	if self:IsPallyPowerLoaded() then
+		return false, "yielded"
+	end
+	assignments = assignments or LBB.Assignments
+	capabilities = capabilities or LBB.Capabilities
+	local Catalog = LBB.Catalog
+	local channel = LBB.Compat.GetGroupChannel()
+	local myVec = capabilities and capabilities:GetPlayerVector()
+	local myName = (myVec and myVec.name) or LBB.Compat.GetFullUnitName("player")
+
+	if myVec and myVec.class == "PALADIN" then
+		self:SendPLPWRSelf()
+	end
+	if not channel or not capabilities then
+		return false, "no_channel"
+	end
+
+	local pushed = 0
+	local peerNames = {}
+	for name, vec in pairs(capabilities:GetAllVectors()) do
+		if vec and vec.class == "PALADIN" and name ~= myName and vec.source == "PLPWR" then
+			table_insert(peerNames, name)
+		end
+	end
+	table.sort(peerNames)
+
+	for _, pName in ipairs(peerNames) do
+		if self:IsLocalAuthorizedForPLPWR(pName) then
+			local assignChars = {}
+			local pClasses = assignments.classBuffs[pName] or {}
+			local anyAssigned = false
+			for clsID = 1, 9 do
+				local clsToken = Catalog.ID_TO_CLASS[clsID]
+				local entry = clsToken and pClasses[clsToken]
+				local ppID = entry and entry.familyID and Catalog.FAMILY_TO_PALLYPOWER_ID[entry.familyID] or 0
+				if ppID and ppID > 0 then
+					table_insert(assignChars, tostring(ppID))
+					anyAssigned = true
+				else
+					table_insert(assignChars, "n")
+				end
+			end
+			if anyAssigned then
+				self:SendPLPWR("PASSIGN " .. pName .. "@" .. table_concat(assignChars), channel)
+				pushed = pushed + 1
+			end
+
+			local auraEntry = assignments:GetPaladinAura(pName)
+			if auraEntry and auraEntry.auraID and auraEntry.auraID > 0 then
+				self:SendPLPWRAuraAssign(pName, auraEntry.auraID)
+			end
+
+			local normMap = assignments.paladinNormalOverrides[pName]
+			if normMap then
+				local entries = {}
+				local tNames = {}
+				for tName in pairs(normMap) do
+					table_insert(tNames, tName)
+				end
+				table.sort(tNames)
+				for _, tName in ipairs(tNames) do
+					local ov = normMap[tName]
+					local cls = ov.class or (assignments.rosterByName[tName] and assignments.rosterByName[tName].class)
+					local clsID = cls and Catalog.CLASS_TO_ID[cls]
+					local bid = ov.familyID and Catalog.FAMILY_TO_PALLYPOWER_ID[ov.familyID]
+					if clsID and bid and bid > 0 then
+						table_insert(entries, string_format("%s %d %s %d", Comms.WirePPName(pName), clsID, Comms.WirePPName(tName), bid))
+					end
+				end
+				local idx = 1
+				while idx <= #entries do
+					local last = math_min(idx + 4, #entries)
+					self:SendPLPWR("NASSIGN " .. table_concat(entries, "@", idx, last), channel)
+					idx = idx + 5
+				end
+			end
+		end
+	end
+	return true, pushed
+end
+
 function Comms:SendPLPWRAssign(pallyName, classID, blessingID)
 	return self:SendPLPWR(string_format("ASSIGN %s %d %d", tostring(pallyName), tonumber(classID) or 0, tonumber(blessingID) or 0))
 end

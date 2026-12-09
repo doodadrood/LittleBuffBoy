@@ -114,7 +114,7 @@ describe("Negotiator (Deterministic Multi-Caster Consensus Solver)", function()
 		end
 	end)
 
-	it("handles solo / mixed addon groups by assigning full known coverage to the sole LBB caster", function()
+	it("handles solo / mixed addon groups by prioritizing talented LBB casters and inferring baseline roster peers", function()
 		local roster = {
 			{ name = "SoloDruid",  unit = "raid1", class = "DRUID",   subgroup = 1, role = "HEALER" },
 			{ name = "NoAddonDru", unit = "raid2", class = "DRUID",   subgroup = 2, role = "DAMAGER" },
@@ -122,7 +122,7 @@ describe("Negotiator (Deterministic Multi-Caster Consensus Solver)", function()
 		}
 		LBB.Assignments:SetRoster(roster)
 
-		-- Only SoloDruid advertises capabilities
+		-- Only SoloDruid advertises capabilities; NoAddonDru gets inferred baseline Druid buffs (lower priority)
 		local caps = {
 			SoloDruid = makeVec("SoloDruid", "DRUID", {
 				MOTW = { rank = 7, talent = 5, hasGroup = true },
@@ -132,6 +132,17 @@ describe("Negotiator (Deterministic Multi-Caster Consensus Solver)", function()
 
 		LBB.Negotiator.Solve(LBB.Assignments.roster, caps, LBB.Assignments)
 
+		assert.are.equal("SoloDruid", LBB.Assignments:GetGroupBuff("MOTW", 1).caster)
+		assert.are.equal("NoAddonDru", LBB.Assignments:GetGroupBuff("MOTW", 2).caster)
+		assert.are.equal("SoloDruid", LBB.Assignments:GetTargetBuff("THORNS", "MainTank").caster)
+
+		-- True solo Druid in raid covers all subgroups on their own
+		local soloRoster = {
+			{ name = "SoloDruid", unit = "raid1", class = "DRUID",   subgroup = 1, role = "HEALER" },
+			{ name = "MainTank",  unit = "raid2", class = "WARRIOR", subgroup = 2, role = "TANK" },
+		}
+		LBB.Assignments:SetRoster(soloRoster)
+		LBB.Negotiator.Solve(LBB.Assignments.roster, caps, LBB.Assignments)
 		assert.are.equal("SoloDruid", LBB.Assignments:GetGroupBuff("MOTW", 1).caster)
 		assert.are.equal("SoloDruid", LBB.Assignments:GetGroupBuff("MOTW", 2).caster)
 		assert.are.equal("SoloDruid", LBB.Assignments:GetTargetBuff("THORNS", "MainTank").caster)

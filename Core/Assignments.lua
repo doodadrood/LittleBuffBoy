@@ -111,11 +111,9 @@ function Assignments:ComputeMultiCasterRaidSignature(roster, capabilitiesByCaste
 	local casters = {}
 	local seen = {}
 	for _, m in ipairs(roster or {}) do
-		if m.class == playerClass and m.name and not seen[m.name] then
-			if not capabilitiesByCaster or capabilitiesByCaster[m.name] then
-				seen[m.name] = true
-				table_insert(casters, m.name)
-			end
+		if m.class == playerClass and m.name and m.online ~= false and not seen[m.name] then
+			seen[m.name] = true
+			table_insert(casters, m.name)
 		end
 	end
 	if #casters < 2 then
@@ -215,6 +213,11 @@ function Assignments:UnlockForFreshRaid(playerName, playerClass, skipPaladins)
 				entry.locked = false
 			end
 		end
+		if self.paladinNormalOverrides[playerName] then
+			for _, entry in pairs(self.paladinNormalOverrides[playerName]) do
+				entry.locked = false
+			end
+		end
 		if self.paladinAuras[playerName] then
 			self.paladinAuras[playerName].locked = false
 		end
@@ -287,6 +290,13 @@ function Assignments:ClearAll(preserveLocks, skipPaladins)
 			for cls, entry in pairs(byClass) do
 				if not entry.locked then
 					byClass[cls] = nil
+				end
+			end
+		end
+		for caster, byTarget in pairs(self.paladinNormalOverrides) do
+			for targetName, entry in pairs(byTarget) do
+				if not entry.locked then
+					byTarget[targetName] = nil
 				end
 			end
 		end

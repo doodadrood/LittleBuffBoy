@@ -40,6 +40,7 @@ describe("Full Addon Integration (UI, RaidIndicators, ReminderPill, Init & Slash
 		LBB = env:LoadFullAddon()
 		LBB:OnEvent("ADDON_LOADED", "LittleBuffBoy")
 		LBB:OnEvent("PLAYER_ENTERING_WORLD")
+		LBB:SetAutoAssignEnabled(true, true)
 	end)
 
 	it("never registers forbidden COMBAT_LOG_EVENT_UNFILTERED and wires all Forever events", function()
@@ -132,11 +133,16 @@ describe("Full Addon Integration (UI, RaidIndicators, ReminderPill, Init & Slash
 
 		env.state.sentChatMessages = {}
 		local sent = LBB.ReminderPill:SendSmartWhispers()
-		-- Should whisper ONLY Frost Mage (not self Aeloria Light, and NEVER /raid!)
-		assert.are.equal(1, sent)
-		assert.are.equal("WHISPER", env.state.sentChatMessages[1].chatType)
-		assert.are.equal("Frost Mage", env.state.sentChatMessages[1].target)
-		assert.is_truthy(env.state.sentChatMessages[1].msg:find("Arcane Intellect"))
+		-- Should whisper ONLY other casters (Bulwark Tank for Shout, Frost Mage for AI; never self Aeloria Light or /raid!)
+		assert.are.equal(2, sent)
+		local targets = {}
+		for _, msg in ipairs(env.state.sentChatMessages) do
+			assert.are.equal("WHISPER", msg.chatType)
+			assert.are_not.equal("Aeloria Light", msg.target)
+			targets[msg.target] = msg.msg
+		end
+		assert.is_truthy(targets["Frost Mage"] and targets["Frost Mage"]:find("Arcane Intellect"))
+		assert.is_truthy(targets["Bulwark Tank"] and targets["Bulwark Tank"]:find("Battle Shout"))
 	end)
 
 	it("executes all /lbb slash commands cleanly and pools MatrixFrame widgets across tabs", function()

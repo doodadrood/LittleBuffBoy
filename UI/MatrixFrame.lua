@@ -323,15 +323,42 @@ function MatrixFrame:Init()
 	footer:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 8, 4)
 	footer:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -8, 4)
 
-	local btnAuto = Theme.CreateButton(footer, "Auto-Assign", 86, 22, function()
-		if _G.IsShiftKeyDown and _G.IsShiftKeyDown() then
+	local btnAuto = Theme.CreateButton(footer, "Auto-Assign", 86, 22, nil)
+	btnAuto:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	btnAuto:SetScript("OnClick", function(_, mouseBtn)
+		if mouseBtn == "RightButton" then
+			local nextOn = not (LBB.IsAutoAssignEnabled and LBB:IsAutoAssignEnabled())
+			if LBB.SetAutoAssignEnabled then
+				LBB:SetAutoAssignEnabled(nextOn, nextOn)
+			end
+			if LBB.Print then
+				LBB:Print(nextOn and "Auto-Assign enabled (will auto-negotiate raid & class buffs)." or "Auto-Assign disabled (manual mode).")
+			end
+		elseif _G.IsShiftKeyDown and _G.IsShiftKeyDown() then
 			LBB:ResetAssignments()
 		else
 			LBB:RunNegotiator(true, { forceFresh = true })
 		end
 	end)
+	btnAuto._dot = btnAuto:CreateTexture(nil, "OVERLAY")
+	btnAuto._dot:SetSize(5, 5)
+	btnAuto._dot:SetPoint("TOPRIGHT", btnAuto, "TOPRIGHT", -2, -2)
+	btnAuto._dot:SetColorTexture(Theme.Colors.locked[1], Theme.Colors.locked[2], Theme.Colors.locked[3], 1)
+	btnAuto._dot:Hide()
+	btnAuto:SetScript("OnLeave", function(selfBtn)
+		if selfBtn._lbbBg then
+			local c = selfBtn._baseBg or Theme.Colors.header
+			selfBtn._lbbBg:SetColorTexture(c[1], c[2], c[3], c[4])
+		end
+		local autoOn = LBB.IsAutoAssignEnabled and LBB:IsAutoAssignEnabled() or false
+		Theme.SetBorderColor(selfBtn, autoOn and Theme.Colors.locked or Theme.Colors.border)
+		if _G.GameTooltip then
+			_G.GameTooltip:Hide()
+		end
+	end)
 	btnAuto:SetPoint("LEFT", footer, "LEFT", 0, 0)
-	btnAuto._tooltipText = "Re-run deterministic auto-negotiation (preserves locked cells). Shift+Click unlocks all."
+	btnAuto._tooltipText = "Auto-Assign: OFF | Left-Click: Run once | Right-Click: Toggle Auto-Assign | Shift+Click: Unlock all"
+	f._btnAuto = btnAuto
 
 	local btnReset = Theme.CreateButton(footer, "Reset Locks", 80, 22, function()
 		LBB:ResetAssignments()
@@ -717,6 +744,31 @@ function MatrixFrame:BuildGroupBuffMenu(famID, sg, casters, applyFn)
 	return items
 end
 
+local function getAvailableBlessingsForPaladin(pallyName, currentFamID)
+	local Catalog = LBB.Catalog
+	local pVec = LBB.Capabilities and LBB.Capabilities:GetPeerVector(pallyName)
+	local list = {}
+	local seen = {}
+	for _, famID in ipairs(Catalog.FOREVER_PALADIN_BLESSINGS or { "BOW", "BOM", "BOK" }) do
+		seen[famID] = true
+		table_insert(list, famID)
+	end
+	for _, famID in ipairs(Catalog.OPTIONAL_PALADIN_BLESSINGS or { "BOL", "BOSANC" }) do
+		local known = pVec and pVec.buffs and pVec.buffs[famID] and pVec.buffs[famID].known
+		if known or currentFamID == famID then
+			seen[famID] = true
+			table_insert(list, famID)
+		end
+	end
+	if currentFamID and not seen[currentFamID] then
+		local fam = Catalog.GetFamily(currentFamID)
+		if fam and not fam.deprecatedInForever then
+			table_insert(list, currentFamID)
+		end
+	end
+	return list
+end
+
 function MatrixFrame:BuildPaladinClassMenu(pallyName, classToken, applyClassFn)
 	local Catalog = LBB.Catalog
 	local Theme = LBB.Theme
@@ -725,7 +777,7 @@ function MatrixFrame:BuildPaladinClassMenu(pallyName, classToken, applyClassFn)
 	local curFam = cur and cur.familyID or nil
 	local curLocked = cur and cur.locked or false
 	local pVec = LBB.Capabilities:GetPeerVector(pallyName)
-	local blessingList = { "BOW", "BOM", "BOK", "BOSALV", "BOL", "BOSANC" }
+	local blessingList = getAvailableBlessingsForPaladin(pallyName, curFam)
 
 	local clsInfo = Catalog.CLASS_INFO[classToken]
 	local items = {
@@ -1302,6 +1354,22 @@ function MatrixFrame:RenderBuffsTab(content)
 	-- Section B: Paladin Blessings & Aura Column (Rows = Paladins, Columns = 9 Classes + Aura)
 	y = y + 8
 	local palHdrY = y
+	if self.frame._btnAuto then
+		local autoOn = LBB.IsAutoAssignEnabled and LBB:IsAutoAssignEnabled() or false
+		Theme.SetBorderColor(self.frame._btnAuto, autoOn and Theme.Colors.locked or Theme.Colors.border)
+		if self.frame._btnAuto._dot then
+			if autoOn then
+				self.frame._btnAuto._dot:Show()
+			else
+				self.frame._btnAuto._dot:Hide()
+			end
+		end
+		self.frame._btnAuto._tooltipText = string.format(
+			"Auto-Assign: %s\nLeft-Click: Run deterministic negotiation (preserves locks)\nRight-Click: Toggle automatic assignment ON/OFF\nShift+Click: Clear all locks & re-negotiate",
+			autoOn and "|cffc084fcON (Auto)|r" or "|cff94a3b8OFF (Manual)|r"
+		)
+	end
+
 	local ppYield = LBB.Comms:IsPallyPowerLoaded()
 	local palHdr = self:AcquireLabel(content, 11, "LEFT", ppYield and Theme.Colors.warn or Theme.Colors.accent)
 	palHdr:SetPoint("TOPLEFT", content, "TOPLEFT", 10, -y)
@@ -1360,10 +1428,10 @@ function MatrixFrame:RenderBuffsTab(content)
 		local rowsTopY = y
 		self:UpdatePaladinScrollBar(rowsTopY, totalPaladins, visibleCount, rowH + 3, rowH)
 
-		local blessingCycle = { "BOW", "BOM", "BOK", "BOSALV", "BOL", "BOSANC" }
 		local auraCycle = { 1, 2, 3, 4, 5, 6, 7 }
 		for pIdx = startIdx, endIdx do
 			local pName = paladins[pIdx]
+			local blessingCycle = getAvailableBlessingsForPaladin(pName)
 			local pLbl = self:AcquireLabel(content, 10, "LEFT", { 0.96, 0.55, 0.73, 1 })
 			pLbl:SetSize(labelW, rowH)
 			pLbl:SetPoint("TOPLEFT", content, "TOPLEFT", 10, -y)
@@ -1535,6 +1603,22 @@ function MatrixFrame:RenderSelfBuffsInline(content, y)
 	local Theme = LBB.Theme
 	local Assignments = LBB.Assignments
 	local Catalog = LBB.Catalog
+	if self.frame._btnAuto then
+		local autoOn = LBB.IsAutoAssignEnabled and LBB:IsAutoAssignEnabled() or false
+		Theme.SetBorderColor(self.frame._btnAuto, autoOn and Theme.Colors.locked or Theme.Colors.border)
+		if self.frame._btnAuto._dot then
+			if autoOn then
+				self.frame._btnAuto._dot:Show()
+			else
+				self.frame._btnAuto._dot:Hide()
+			end
+		end
+		self.frame._btnAuto._tooltipText = string.format(
+			"Auto-Assign: %s\nLeft-Click: Run deterministic negotiation (preserves locks)\nRight-Click: Toggle automatic assignment ON/OFF\nShift+Click: Clear all locks & re-negotiate",
+			autoOn and "|cffc084fcON (Auto)|r" or "|cff94a3b8OFF (Manual)|r"
+		)
+	end
+
 	local ppYield = LBB.Comms:IsPallyPowerLoaded()
 	local pVec = LBB.Capabilities and LBB.Capabilities:GetPlayerVector()
 	if not pVec then
@@ -1970,7 +2054,23 @@ function MatrixFrame:RenderSelfTab(content)
 	y = y + 18
 
 	if cls == "PALADIN" then
-		local ppYield = LBB.Comms:IsPallyPowerLoaded()
+		if self.frame._btnAuto then
+		local autoOn = LBB.IsAutoAssignEnabled and LBB:IsAutoAssignEnabled() or false
+		Theme.SetBorderColor(self.frame._btnAuto, autoOn and Theme.Colors.locked or Theme.Colors.border)
+		if self.frame._btnAuto._dot then
+			if autoOn then
+				self.frame._btnAuto._dot:Show()
+			else
+				self.frame._btnAuto._dot:Hide()
+			end
+		end
+		self.frame._btnAuto._tooltipText = string.format(
+			"Auto-Assign: %s\nLeft-Click: Run deterministic negotiation (preserves locks)\nRight-Click: Toggle automatic assignment ON/OFF\nShift+Click: Clear all locks & re-negotiate",
+			autoOn and "|cffc084fcON (Auto)|r" or "|cff94a3b8OFF (Manual)|r"
+		)
+	end
+
+	local ppYield = LBB.Comms:IsPallyPowerLoaded()
 		local selfCfg = Assignments:GetPaladinSelfConfig()
 		if ppYield then
 			local yLbl = self:AcquireLabel(content, 11, "LEFT", Theme.Colors.warn)
@@ -2367,6 +2467,22 @@ function MatrixFrame:Refresh()
 			btn._lbbBg:SetColorTexture(Theme.Colors.header[1], Theme.Colors.header[2], Theme.Colors.header[3], 1)
 			Theme.SetBorderColor(btn, Theme.Colors.border)
 		end
+	end
+
+	if self.frame._btnAuto then
+		local autoOn = LBB.IsAutoAssignEnabled and LBB:IsAutoAssignEnabled() or false
+		Theme.SetBorderColor(self.frame._btnAuto, autoOn and Theme.Colors.locked or Theme.Colors.border)
+		if self.frame._btnAuto._dot then
+			if autoOn then
+				self.frame._btnAuto._dot:Show()
+			else
+				self.frame._btnAuto._dot:Hide()
+			end
+		end
+		self.frame._btnAuto._tooltipText = string.format(
+			"Auto-Assign: %s\nLeft-Click: Run deterministic negotiation (preserves locks)\nRight-Click: Toggle automatic assignment ON/OFF\nShift+Click: Clear all locks & re-negotiate",
+			autoOn and "|cffc084fcON (Auto)|r" or "|cff94a3b8OFF (Manual)|r"
+		)
 	end
 
 	local ppYield = LBB.Comms:IsPallyPowerLoaded()

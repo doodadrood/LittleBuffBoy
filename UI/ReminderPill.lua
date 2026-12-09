@@ -220,13 +220,384 @@ function ReminderPill:SendSmartWhispers(report)
 	return sent, whispers
 end
 
+local function formatSubgroupRanges(subgroups)
+	if not subgroups or #subgroups == 0 then
+		return ""
+	end
+	if #subgroups == 8 then
+		return "All"
+	end
+	local sorted = {}
+	for _, sg in ipairs(subgroups) do
+		table_insert(sorted, sg)
+	end
+	table_sort(sorted)
+	local ranges = {}
+	local startSg = sorted[1]
+	local prevSg = sorted[1]
+	for i = 2, #sorted do
+		local sg = sorted[i]
+		if sg == prevSg + 1 then
+			prevSg = sg
+		else
+			if startSg == prevSg then
+				table_insert(ranges, "G" .. tostring(startSg))
+			else
+				table_insert(ranges, string.format("G%d-%d", startSg, prevSg))
+			end
+			startSg = sg
+			prevSg = sg
+		end
+	end
+	if startSg == prevSg then
+		table_insert(ranges, "G" .. tostring(startSg))
+	else
+		table_insert(ranges, string.format("G%d-%d", startSg, prevSg))
+	end
+	return table_concat(ranges, ", ")
+end
+
+local function appendWrappedLine(lines, prefix, chunks, sep, maxLen)
+	if not chunks or #chunks == 0 then
+		return
+	end
+	sep = sep or ", "
+	maxLen = maxLen or 240
+	local cur = prefix
+	local countInLine = 0
+	for _, chunk in ipairs(chunks) do
+		local piece = (countInLine == 0) and chunk or (sep .. chunk)
+		if #cur + #piece > maxLen and countInLine > 0 then
+			table_insert(lines, cur)
+			cur = prefix .. chunk
+			countInLine = 1
+		else
+			cur = cur .. piece
+			countInLine = countInLine + 1
+		end
+	end
+	if countInLine > 0 then
+		table_insert(lines, cur)
+	end
+end
+
+local function shortSenderName(name)
+	if not name or name == "" then
+		return "?"
+	end
+	return name:match("^(%S+)") or name
+end
+
+function ReminderPill:BuildRaidAnnouncement(mode, report)
+	mode = mode or "ALL"
+	local Assignments = LBB.Assignments
+	local Catalog = LBB.Catalog
+	local lines = {}
+
+	if mode == "MISSING" then
+		report = report or LBB.Scanner:BuildReadinessReport(Assignments.roster, Assignments)
+		local missingByCaster = report and report.missingByCaster or {}
+		local casters = {}
+		for cName in pairs(missingByCaster) do
+			table_insert(casters, cName)
+		end
+		table_sort(casters)
+		if #casters == 0 then
+			table_insert(lines, "[LittleBuffBoy] All assigned raid buffs are covered!")
+			return lines
+		end
+		table_insert(lines, "[LittleBuffBoy] === Missing Assigned Buffs ===")
+		for _, cName in ipairs(casters) do
+			local parts = {}
+			for _, d in ipairs(missingByCaster[cName]) do
+				table_insert(parts, string.format("%s (%d)", d.fullName or d.familyName, d.missingCount))
+			end
+			appendWrappedLine(lines, shortSenderName(cName) .. ": ", parts, ", ")
+		end
+		return lines
+	end
+
+	local includeGroups = (mode == "ALL" or mode == "GROUPS")
+	local includePaladins = (mode == "ALL" or mode == "PALADINS")
+	local bodyLines = {}
+
+	if includeGroups then
+		local groupOrder = { "FORTITUDE", "SPIRIT", "SHADOW_PROT", "MOTW", "INTELLECT", "BATTLE_SHOUT", "BLOOD_PACT" }
+		for _, famID in ipairs(groupOrder) do
+			local fam = Catalog.GetFamily(famID)
+			local subs = Assignments.groupBuffs[famID]
+			if fam and subs then
+				local byCaster = {}
+				local casterOrder = {}
+				for sg = 1, 8 do
+					local entry = subs[sg]
+					if entry and entry.caster then
+						if not byCaster[entry.caster] then
+							byCaster[entry.caster] = {}
+							table_insert(casterOrder, entry.caster)
+						end
+						table_insert(byCaster[entry.caster], sg)
+					end
+				end
+				if #casterOrder > 0 then
+					local parts = {}
+					for _, cName in ipairs(casterOrder) do
+						table_insert(parts, string.format("%s (%s)", shortSenderName(cName), formatSubgroupRanges(byCaster[cName])))
+					end
+					appendWrappedLine(bodyLines, (fam.shortName or famID) .. ": ", parts, ", ")
+				end
+			end
+		end
+	end
+
+	if includePaladins then
+		local presentClasses = {}
+		local presentMap = {}
+		for _, m in ipairs(Assignments.roster or {}) do
+			if m.class and not presentMap[m.class] then
+				presentMap[m.class] = true
+			end
+		end
+		for _, cls in ipairs(Catalog.CLASS_ORDER) do
+			if presentMap[cls] or #(Assignments.roster or {}) == 0 then
+				table_insert(presentClasses, cls)
+			end
+		end
+
+		local pallyNames = {}
+		local pallySeen = {}
+		for _, m in ipairs(Assignments.roster or {}) do
+			if m.class == "PALADIN" and m.name and not pallySeen[m.name] then
+				pallySeen[m.name] = true
+				table_insert(pallyNames, m.name)
+			end
+		end
+		for pName in pairs(Assignments.classBuffs or {}) do
+			if not pallySeen[pName] then
+				pallySeen[pName] = true
+				table_insert(pallyNames, pName)
+			end
+		end
+		for pName in pairs(Assignments.paladinAuras or {}) do
+			if not pallySeen[pName] then
+				pallySeen[pName] = true
+				table_insert(pallyNames, pName)
+			end
+		end
+		table_sort(pallyNames)
+
+		for _, pName in ipairs(pallyNames) do
+			local byClass = Assignments.classBuffs[pName] or {}
+			local byBlessing = {}
+			local blessingOrder = {}
+			for _, cls in ipairs(presentClasses) do
+				local e = byClass[cls]
+				if e and e.familyID then
+					if not byBlessing[e.familyID] then
+						byBlessing[e.familyID] = {}
+						table_insert(blessingOrder, e.familyID)
+					end
+					local cInfo = Catalog.CLASS_INFO[cls]
+					table_insert(byBlessing[e.familyID], cInfo and cInfo.short or cls)
+				end
+			end
+
+			local segs = {}
+			if #blessingOrder == 1 and #byBlessing[blessingOrder[1]] == #presentClasses and #presentClasses > 1 then
+				local fam = Catalog.GetFamily(blessingOrder[1])
+				table_insert(segs, "All->" .. (fam and fam.shortName or blessingOrder[1]))
+			else
+				for _, famID in ipairs(blessingOrder) do
+					local fam = Catalog.GetFamily(famID)
+					table_insert(segs, (fam and fam.shortName or famID) .. " (" .. table_concat(byBlessing[famID], "/") .. ")")
+				end
+			end
+
+			local ovMap = Assignments.paladinNormalOverrides[pName]
+			if ovMap then
+				local ovParts = {}
+				local tNames = {}
+				for tName in pairs(ovMap) do
+					table_insert(tNames, tName)
+				end
+				table_sort(tNames)
+				for _, tName in ipairs(tNames) do
+					local ov = ovMap[tName]
+					local ovFam = ov and ov.familyID and Catalog.GetFamily(ov.familyID)
+					if ovFam then
+						table_insert(ovParts, shortSenderName(tName) .. "=" .. ovFam.shortName)
+					end
+				end
+				if #ovParts > 0 then
+					table_insert(segs, "Overrides: " .. table_concat(ovParts, ", "))
+				end
+			end
+
+			local auraEntry = Assignments:GetPaladinAura(pName)
+			if auraEntry and auraEntry.auraID and auraEntry.auraID > 0 then
+				local aDef = Catalog.PALADIN_AURAS[auraEntry.auraID]
+				if aDef then
+					table_insert(segs, "Aura: " .. (aDef.shortName or aDef.name))
+				end
+			end
+
+			if #segs > 0 then
+				appendWrappedLine(bodyLines, "Pally " .. shortSenderName(pName) .. ": ", segs, " | ")
+			end
+		end
+	end
+
+	if includeGroups then
+		local targetParts = {}
+		for _, famID in ipairs(Catalog.TARGET_FAMILY_ORDER or {}) do
+			local fam = Catalog.GetFamily(famID)
+			if fam then
+				local rMap = Assignments.roleBuffs[famID]
+				if rMap then
+					for _, rKey in ipairs(Catalog.ROLE_ORDER or {}) do
+						local re = rMap[rKey]
+						if re and re.caster then
+							local rInfo = Catalog.ROLE_INFO[rKey]
+							table_insert(targetParts, string.format("%s -> %s (%s)", fam.shortName or famID, rInfo and rInfo.name or rKey, shortSenderName(re.caster)))
+						end
+					end
+				end
+				local tMap = Assignments.targetBuffs[famID]
+				if tMap then
+					local tNames = {}
+					for tName, e in pairs(tMap) do
+						if e and e.caster then
+							table_insert(tNames, tName)
+						end
+					end
+					table_sort(tNames)
+					for _, tName in ipairs(tNames) do
+						local e = tMap[tName]
+						table_insert(targetParts, string.format("%s -> %s (%s)", fam.shortName or famID, shortSenderName(tName), shortSenderName(e.caster)))
+					end
+				end
+			end
+		end
+		if #targetParts > 0 then
+			appendWrappedLine(bodyLines, "Targets: ", targetParts, ", ")
+		end
+
+		local totemParts = {}
+		local sgs = {}
+		for sg in pairs(Assignments.shamanTotems or {}) do
+			table_insert(sgs, sg)
+		end
+		table_sort(sgs)
+		for _, sg in ipairs(sgs) do
+			local byCaster = Assignments.shamanTotems[sg]
+			local sNames = {}
+			for sName in pairs(byCaster or {}) do
+				table_insert(sNames, sName)
+			end
+			table_sort(sNames)
+			for _, sName in ipairs(sNames) do
+				local entry = byCaster[sName]
+				local elParts = {}
+				for _, el in ipairs(Catalog.TOTEM_ELEMENTS or {}) do
+					local tid = entry and entry[el]
+					local tDef = tid and Catalog.TOTEM_BY_ID and Catalog.TOTEM_BY_ID[tid]
+					if tDef then
+						table_insert(elParts, tDef.shortName or tid)
+					end
+				end
+				if #elParts > 0 then
+					table_insert(totemParts, string.format("G%d %s (%s)", sg, shortSenderName(sName), table_concat(elParts, "/")))
+				end
+			end
+		end
+		if #totemParts > 0 then
+			appendWrappedLine(bodyLines, "Totems: ", totemParts, ", ")
+		end
+	end
+
+	if #bodyLines == 0 then
+		table_insert(lines, "[LittleBuffBoy] No buff assignments configured yet.")
+		return lines
+	end
+
+	local headerTitle = "[LittleBuffBoy] === Raid Buff Assignments ==="
+	if mode == "PALADINS" then
+		headerTitle = "[LittleBuffBoy] === Paladin Blessings & Auras ==="
+	elseif mode == "GROUPS" then
+		headerTitle = "[LittleBuffBoy] === Group & Target Buffs ==="
+	end
+	table_insert(lines, headerTitle)
+	for _, l in ipairs(bodyLines) do
+		table_insert(lines, l)
+	end
+	return lines
+end
+
+function ReminderPill:AnnounceToRaid(mode, report)
+	local lines = self:BuildRaidAnnouncement(mode, report)
+	local channel = LBB.Compat.GetGroupChannel()
+	local sent = 0
+	if channel then
+		for _, line in ipairs(lines) do
+			if LBB.Compat.SendChatMessage(line, channel) then
+				sent = sent + 1
+			end
+		end
+		if LBB.Print then
+			LBB:Print(string.format("Announced buff summary (%d line%s) to %s.", sent, sent == 1 and "" or "s", channel))
+		end
+	else
+		if LBB.Print then
+			LBB:Print("Not in a group/raid — previewing announcement locally:")
+			for _, line in ipairs(lines) do
+				LBB:Print(line)
+			end
+		end
+	end
+	return sent, lines, channel
+end
+
+function ReminderPill:BuildAnnounceMenu()
+	local Theme = LBB.Theme
+	return {
+		{ isTitle = true, text = "Announce to Group / Raid" },
+		{
+			text = "All Buff Assignments",
+			color = Theme.Colors.accent,
+			onClick = function()
+				self:AnnounceToRaid("ALL", self.lastReport)
+			end,
+		},
+		{
+			text = "Paladin Blessings & Auras",
+			onClick = function()
+				self:AnnounceToRaid("PALADINS", self.lastReport)
+			end,
+		},
+		{
+			text = "Group & Target Buffs",
+			onClick = function()
+				self:AnnounceToRaid("GROUPS", self.lastReport)
+			end,
+		},
+		{ isSeparator = true },
+		{
+			text = "Missing Buffs Summary",
+			color = Theme.Colors.warn,
+			onClick = function()
+				self:AnnounceToRaid("MISSING", self.lastReport)
+			end,
+		},
+	}
+end
+
 function ReminderPill:InitNudgeBar()
 	if self.nudgeFrame then
 		return self.nudgeFrame
 	end
 	local Theme = LBB.Theme
 	local f = _G.CreateFrame("Frame", "LittleBuffBoyNudgeFrame", _G.UIParent)
-	f:SetSize(340, 220)
+	f:SetSize(420, 220)
 	restoreFramePos(f, "nudgePos", "TOP", 0, -135)
 	f:SetMovable(true)
 	f:SetClampedToScreen(true)
@@ -263,7 +634,7 @@ function ReminderPill:InitNudgeBar()
 	f._body = body
 
 	-- Footer buttons
-	local btnWhisper = Theme.CreateButton(f, "Smart Whisper", 116, 24, function()
+	local btnWhisper = Theme.CreateButton(f, "Smart Whisper", 104, 24, function()
 		local sent = self:SendSmartWhispers(self.lastReport)
 		if LBB.Print then
 			if sent > 0 then
@@ -277,11 +648,18 @@ function ReminderPill:InitNudgeBar()
 	btnWhisper._tooltipText = "Sends one polite whisper ONLY to casters with uncast assigned buffs (never spams /raid)."
 	f._btnWhisper = btnWhisper
 
-	local btnRestoreTrack = Theme.CreateButton(f, "Restore Tracking", 112, 24, function()
+	local btnAnnounce = Theme.CreateButton(f, "Announce v", 90, 24, function(selfBtn)
+		Theme.ShowDropdownMenu(selfBtn, self:BuildAnnounceMenu())
+	end)
+	btnAnnounce:SetPoint("LEFT", btnWhisper, "RIGHT", 6, 0)
+	btnAnnounce._tooltipText = "Post a clean summary of assigned (or missing) buffs to /raid or /party."
+	f._btnAnnounce = btnAnnounce
+
+	local btnRestoreTrack = Theme.CreateButton(f, "Restore Track", 96, 24, function()
 		LBB.Tracking:RestorePreferred()
 		self:RefreshNudgeBar()
 	end)
-	btnRestoreTrack:SetPoint("LEFT", btnWhisper, "RIGHT", 6, 0)
+	btnRestoreTrack:SetPoint("LEFT", btnAnnounce, "RIGHT", 6, 0)
 	f._btnRestoreTrack = btnRestoreTrack
 
 	local btnRefresh = Theme.CreateButton(f, "Refresh", 64, 24, function()

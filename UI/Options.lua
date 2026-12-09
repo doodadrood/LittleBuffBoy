@@ -218,9 +218,15 @@ function Options:Init()
 	))
 	y = y + 28
 
-	table.insert(f._refreshables, makeToggleRow(f, y, "Auto-Negotiate on Roster Change",
-		function() return LBB.DB == nil or LBB.DB.autoNegotiate ~= false end,
-		function(v) LBB.DB.autoNegotiate = v end
+	table.insert(f._refreshables, makeToggleRow(f, y, "Auto-Assign on Roster / Sync",
+		function() return LBB.IsAutoAssignEnabled and LBB:IsAutoAssignEnabled() or false end,
+		function(v)
+			if LBB.SetAutoAssignEnabled then
+				LBB:SetAutoAssignEnabled(v, false)
+			elseif LBB.DB then
+				LBB.DB.autoNegotiate = v
+			end
+		end
 	))
 	y = y + 28
 
