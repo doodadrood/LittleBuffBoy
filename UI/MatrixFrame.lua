@@ -162,11 +162,12 @@ function MatrixFrame:Init()
 	tabBar:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT", -8, -6)
 
 	local tabs = {
-		{ id = "BUFFS",       label = "Raid & Blessings",    w = 132 },
-		{ id = "ROLES",       label = "Role & Target Buffs", w = 146 },
-		{ id = "SELF",        label = "My Self Buffs",       w = 114 },
-		{ id = "TOTEMS",      label = "Shaman Totems",       w = 116 },
-		{ id = "CONSUMABLES", label = "Consumables",         w = 104 },
+		{ id = "BUFFS",       label = "Raid & Blessings",    w = 122 },
+		{ id = "ROLES",       label = "Role & Target Buffs", w = 134 },
+		{ id = "SELF",        label = "My Self Buffs",       w = 106 },
+		{ id = "TOTEMS",      label = "Shaman Totems",       w = 108 },
+		{ id = "CONSUMABLES", label = "Consumables",         w = 96 },
+		{ id = "REAGENTS",    label = "Reagents",            w = 86 },
 	}
 	f._tabBtns = {}
 	local xOff = 0
@@ -2452,6 +2453,230 @@ function MatrixFrame:RenderConsumablesTab(content)
 	end
 end
 
+local function buildReagentPresetMenu(titleText, presets, curVal, onPick)
+	local items = {
+		{ isTitle = true, text = titleText },
+	}
+	for _, val in ipairs(presets or { 0, 5, 10, 20, 40, 60, 100, 200 }) do
+		local vRef = val
+		table_insert(items, {
+			text = (vRef == 0) and "Off (0)" or tostring(vRef),
+			checked = (curVal == vRef),
+			onClick = function()
+				onPick(vRef)
+			end,
+		})
+	end
+	return items
+end
+
+function MatrixFrame:RenderReagentsTab(content)
+	local Theme = LBB.Theme
+	local Reagents = LBB.Reagents
+	if not Reagents then
+		return
+	end
+
+	local y = 10
+	local hdr = self:AcquireLabel(content, 11, "LEFT", Theme.Colors.accent)
+	hdr:SetPoint("TOPLEFT", content, "TOPLEFT", 10, -y)
+	hdr:SetText("Class Spell Reagents & Auto-Restock")
+	y = y + 16
+
+	local sub = self:AcquireLabel(content, 10, "LEFT", Theme.Colors.muted)
+	sub:SetPoint("TOPLEFT", content, "TOPLEFT", 10, -y)
+	sub:SetText("Only shows reagents for spells currently known by this character.")
+	y = y + 20
+
+	local autoOn = Reagents:IsAutoBuyEnabled()
+	local autoTxt = "Auto-Buy at Vendors: " .. (autoOn and "|cff34d399ON|r" or "|cff94a3b8OFF|r")
+	local autoBtn = makeCell(
+		content,
+		10,
+		y,
+		210,
+		22,
+		autoTxt,
+		autoOn,
+		Theme.Colors.header,
+		function()
+			Reagents:SetAutoBuyEnabled(not Reagents:IsAutoBuyEnabled())
+			self:Refresh()
+		end,
+		nil,
+		"Automatically buy missing reagents up to your Restock Target whenever you open a vendor.\nHold Shift while opening a vendor to skip."
+	)
+	table_insert(self.cells, autoBtn)
+
+	local merchantOpen = Reagents:IsMerchantOpen()
+	local buyBtn = makeCell(
+		content,
+		228,
+		y,
+		146,
+		22,
+		merchantOpen and "|cff34d399Buy Missing Now|r" or "|cff64748bBuy Missing Now|r",
+		false,
+		Theme.Colors.header,
+		function()
+			if Reagents:IsMerchantOpen() then
+				Reagents:RestockFromMerchant(true)
+				self:Refresh()
+			elseif LBB.Print then
+				LBB:Print("Open a reagent vendor first to buy missing reagents.")
+			end
+		end,
+		nil,
+		merchantOpen and "Purchase missing reagents from the open vendor now" or "Visit a vendor that sells reagents to use Buy Missing Now"
+	)
+	table_insert(self.cells, buyBtn)
+	y = y + 30
+
+	local items = Reagents:GetKnownReagents()
+	if #items == 0 then
+		local empty = self:AcquireLabel(content, 11, "LEFT", Theme.Colors.muted)
+		empty:SetPoint("TOPLEFT", content, "TOPLEFT", 12, -y)
+		empty:SetText("No known spells on this character currently require reagents.")
+		return
+	end
+
+	-- Column headers
+	local cols = {
+		{ title = "Reagent / Spell", x = 10,  w = 240, align = "LEFT" },
+		{ title = "In Bags",         x = 256, w = 86,  align = "CENTER" },
+		{ title = "Restock Target",  x = 350, w = 132, align = "CENTER" },
+		{ title = "Warn Below",      x = 492, w = 132, align = "CENTER" },
+		{ title = "Source",          x = 630, w = 82,  align = "CENTER" },
+	}
+	for _, col in ipairs(cols) do
+		local cLbl = self:AcquireLabel(content, 10, col.align, Theme.Colors.muted)
+		cLbl:SetSize(col.w, 16)
+		cLbl:SetPoint("TOPLEFT", content, "TOPLEFT", col.x, -y)
+		cLbl:SetText(col.title)
+	end
+	y = y + 18
+
+	local rowH = 24
+	for _, entry in ipairs(items) do
+		local eRef = entry
+		local step = (eRef.def and eRef.def.step) or 5
+
+		local nameLbl = self:AcquireLabel(content, 10, "LEFT", Theme.Colors.text)
+		nameLbl:SetSize(240, rowH)
+		nameLbl:SetPoint("TOPLEFT", content, "TOPLEFT", 10, -y)
+		nameLbl:SetText(string.format("%s  |cff64748b(%s)|r", eRef.name, eRef.spellLabel or ""))
+
+		local countColor
+		if eRef.count == 0 then
+			countColor = "|cffef4444"
+		elseif eRef.isLow then
+			countColor = "|cfffbbf24"
+		else
+			countColor = "|cff34d399"
+		end
+		local countTxt = (eRef.target > 0)
+			and string.format("%s%d|r |cff64748b/ %d|r", countColor, eRef.count, eRef.target)
+			or string.format("%s%d|r", countColor, eRef.count)
+		local cntLbl = self:AcquireLabel(content, 10, "CENTER", Theme.Colors.text)
+		cntLbl:SetSize(86, rowH)
+		cntLbl:SetPoint("TOPLEFT", content, "TOPLEFT", 256, -y)
+		cntLbl:SetText(countTxt)
+
+		-- Restock Target controls
+		if eRef.vendorBuyable then
+			local tMinus = makeCell(content, 350, y, 22, rowH, "-", false, Theme.Colors.header, function()
+				Reagents:SetItemTarget(eRef.itemID, eRef.target - step)
+				self:Refresh()
+			end, nil, "Decrease Restock Target by " .. tostring(step))
+			table_insert(self.cells, tMinus)
+
+			local tTxt = (eRef.target == 0) and "|cff94a3b8Off|r |cff38bdf8v|r" or (tostring(eRef.target) .. " |cff38bdf8v|r")
+			local tVal = makeCell(content, 374, y, 84, rowH, tTxt, eRef.target > 0, nil, function(btnSelf, mouseBtn)
+				if mouseBtn == "RightButton" then
+					Reagents:SetItemTarget(eRef.itemID, 0)
+					self:Refresh()
+				else
+					Theme.ShowDropdownMenu(btnSelf, buildReagentPresetMenu(
+						eRef.name .. " Target",
+						eRef.def and eRef.def.targetPresets,
+						eRef.target,
+						function(val)
+							Reagents:SetItemTarget(eRef.itemID, val)
+							self:Refresh()
+						end
+					))
+				end
+			end, function(_, delta)
+				Reagents:SetItemTarget(eRef.itemID, eRef.target + (delta > 0 and step or -step))
+				self:Refresh()
+			end, "Left-Click: Pick Restock Target | Scroll: Step | Right-Click: Off")
+			table_insert(self.cells, tVal)
+
+			local tPlus = makeCell(content, 460, y, 22, rowH, "+", false, Theme.Colors.header, function()
+				Reagents:SetItemTarget(eRef.itemID, eRef.target + step)
+				self:Refresh()
+			end, nil, "Increase Restock Target by " .. tostring(step))
+			table_insert(self.cells, tPlus)
+		else
+			local warnOnlyLbl = self:AcquireLabel(content, 10, "CENTER", Theme.Colors.muted)
+			warnOnlyLbl:SetSize(132, rowH)
+			warnOnlyLbl:SetPoint("TOPLEFT", content, "TOPLEFT", 350, -y)
+			warnOnlyLbl:SetText("Warn-Only")
+		end
+
+		-- Warn Below controls
+		local wMinus = makeCell(content, 492, y, 22, rowH, "-", false, Theme.Colors.header, function()
+			Reagents:SetItemWarnBelow(eRef.itemID, eRef.warnBelow - step)
+			self:Refresh()
+		end, nil, "Decrease Warn Below by " .. tostring(step))
+		table_insert(self.cells, wMinus)
+
+		local wTxt = (eRef.warnBelow == 0) and "|cff94a3b8Off|r |cff38bdf8v|r" or (tostring(eRef.warnBelow) .. " |cff38bdf8v|r")
+		local wVal = makeCell(content, 516, y, 84, rowH, wTxt, eRef.warnBelow > 0, nil, function(btnSelf, mouseBtn)
+			if mouseBtn == "RightButton" then
+				Reagents:SetItemWarnBelow(eRef.itemID, 0)
+				self:Refresh()
+			else
+				Theme.ShowDropdownMenu(btnSelf, buildReagentPresetMenu(
+					eRef.name .. " Warn Below",
+					eRef.def and eRef.def.warnPresets or { 0, 5, 10, 20, 40 },
+					eRef.warnBelow,
+					function(val)
+						Reagents:SetItemWarnBelow(eRef.itemID, val)
+						self:Refresh()
+					end
+				))
+			end
+		end, function(_, delta)
+			Reagents:SetItemWarnBelow(eRef.itemID, eRef.warnBelow + (delta > 0 and step or -step))
+			self:Refresh()
+		end, "Left-Click: Pick Warn Threshold | Scroll: Step | Right-Click: Off")
+		table_insert(self.cells, wVal)
+
+		local wPlus = makeCell(content, 602, y, 22, rowH, "+", false, Theme.Colors.header, function()
+			Reagents:SetItemWarnBelow(eRef.itemID, eRef.warnBelow + step)
+			self:Refresh()
+		end, nil, "Increase Warn Below by " .. tostring(step))
+		table_insert(self.cells, wPlus)
+
+		-- Source column
+		local srcTxt
+		if not eRef.vendorBuyable then
+			srcTxt = "|cff94a3b8Farm / Drop|r"
+		elseif merchantOpen and Reagents:FindMerchantSlot(eRef.itemID) then
+			srcTxt = "|cff34d399Vendor (Here)|r"
+		else
+			srcTxt = "|cffcbd5e1Vendor|r"
+		end
+		local srcLbl = self:AcquireLabel(content, 10, "CENTER", Theme.Colors.muted)
+		srcLbl:SetSize(82, rowH)
+		srcLbl:SetPoint("TOPLEFT", content, "TOPLEFT", 630, -y)
+		srcLbl:SetText(srcTxt)
+
+		y = y + rowH + 4
+	end
+end
+
 function MatrixFrame:Refresh()
 	if not self.frame then
 		return
@@ -2499,6 +2724,8 @@ function MatrixFrame:Refresh()
 			self.frame._hint:SetText("Left-Click: Toggle or Select Buff  |  Scroll: Cycle Options  |  Right-Click: Turn Off  |  Saved per character & in Presets")
 		elseif self.activeTab == "ROLES" then
 			self.frame._hint:SetText("Left-Click: Assign Caster to Role/Player  |  Scroll: Cycle  |  Right-Click: Clear  |  Shift+Click: Toggle Lock")
+		elseif self.activeTab == "REAGENTS" then
+			self.frame._hint:SetText("Click Target / Warn numbers for quick presets  |  Right-Click: Turn Off  |  Hold Shift at vendor to skip Auto-Buy")
 		else
 			self.frame._hint:SetText("Left-Click: Select from Dropdown  |  Scroll: Cycle  |  Right-Click: Clear  |  Shift+Click: Toggle Lock")
 		end
@@ -2514,6 +2741,8 @@ function MatrixFrame:Refresh()
 		self:RenderSelfTab(content)
 	elseif self.activeTab == "TOTEMS" then
 		self:RenderTotemsTab(content)
+	elseif self.activeTab == "REAGENTS" then
+		self:RenderReagentsTab(content)
 	else
 		self:RenderConsumablesTab(content)
 	end

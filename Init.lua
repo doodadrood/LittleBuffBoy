@@ -335,6 +335,10 @@ function LBB:HandleSlashCommand(rawMsg)
 			local list = self.Assignments:ListPresets()
 			self:Print("Presets: " .. (#list > 0 and table.concat(list, ", ") or "none") .. "  |  Usage: /lbb preset <save|load|delete> <name>")
 		end
+	elseif cmd == "reagents" or cmd == "reagent" then
+		if self.MatrixFrame then
+			self.MatrixFrame:OpenTab("REAGENTS")
+		end
 	elseif cmd == "rf" then
 		local cfg = self.Assignments:GetPaladinSelfConfig()
 		self.Assignments:SetRighteousFuryEnabled(not cfg.trackRF)
@@ -364,7 +368,7 @@ function LBB:HandleSlashCommand(rawMsg)
 			self:RefreshUI()
 		end
 	else
-		self:Print("Commands: /lbb [ui | self | roles | lock | auto [on|off] | announce | reset | preset | scale | minimap | status | nudge | sync | rf | seal | options]")
+		self:Print("Commands: /lbb [ui | self | roles | reagents | lock | auto [on|off] | announce | reset | preset | scale | minimap | status | nudge | sync | rf | seal | options]")
 	end
 end
 
@@ -411,6 +415,9 @@ function LBB:OnEvent(event, ...)
 		self._lastGroupRosterCount = #self.Assignments.roster
 		self.Capabilities:ScanPlayer()
 		self.Tracking:Refresh({ clearDismiss = true })
+		if self.Reagents then
+			self.Reagents:Refresh({ clearDismiss = true })
+		end
 		if self:IsAutoAssignEnabled() then
 			self:RunNegotiator(false)
 		end
@@ -456,6 +463,9 @@ function LBB:OnEvent(event, ...)
 		self.Capabilities:ScanPlayer()
 		if self:IsAutoAssignEnabled() then
 			self:RunNegotiator(false)
+		end
+		if self.Reagents then
+			self.Reagents:Refresh()
 		end
 		self.Comms:BroadcastCapabilities()
 		if not self.Comms:IsPallyPowerLoaded() then
@@ -525,7 +535,24 @@ function LBB:OnEvent(event, ...)
 
 	if event == "BAG_UPDATE_DELAYED" then
 		self.Capabilities:RefreshReagents()
+		if self.Reagents then
+			self.Reagents:Refresh()
+		end
 		self:RefreshUI()
+		return
+	end
+
+	if event == "MERCHANT_SHOW" then
+		if self.Reagents then
+			self.Reagents:OnMerchantShow()
+		end
+		return
+	end
+
+	if event == "MERCHANT_CLOSED" then
+		if self.Reagents then
+			self.Reagents:OnMerchantClosed()
+		end
 		return
 	end
 
@@ -544,12 +571,18 @@ function LBB:OnEvent(event, ...)
 	if event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
 		self.Assignments:RefreshRosterFromGame()
 		self.Tracking:Refresh({ clearDismiss = true })
+		if self.Reagents then
+			self.Reagents:Refresh({ clearDismiss = true })
+		end
 		self:RefreshUI()
 		return
 	end
 
 	if event == "READY_CHECK" then
 		self.Tracking:Refresh({ clearDismiss = true })
+		if self.Reagents then
+			self.Reagents:Refresh({ clearDismiss = true })
+		end
 		if self.ReminderPill then
 			self.ReminderPill:ShowNudgeBar(true)
 		end
@@ -558,6 +591,9 @@ function LBB:OnEvent(event, ...)
 
 	if event == "PLAYER_REGEN_DISABLED" then
 		-- Enter calm combat mode
+		if self.Reagents then
+			self.Reagents:Refresh()
+		end
 		self:RefreshUI()
 		return
 	end
@@ -565,6 +601,9 @@ function LBB:OnEvent(event, ...)
 	if event == "PLAYER_REGEN_ENABLED" then
 		-- Immediately flush any queued SecureActionButton attribute or layout updates
 		self.Compat.FlushCombatQueue()
+		if self.Reagents then
+			self.Reagents:Refresh()
+		end
 		self:RefreshUI()
 		return
 	end
@@ -605,6 +644,8 @@ function LBB:Bootstrap()
 		"PLAYER_ALIVE",
 		"PLAYER_UNGHOST",
 		"BAG_UPDATE_DELAYED",
+		"MERCHANT_SHOW",
+		"MERCHANT_CLOSED",
 		"CHAT_MSG_ADDON",
 	}
 	for _, ev in ipairs(events) do

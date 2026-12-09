@@ -254,6 +254,85 @@ function Compat.GetItemCount(itemID, includeBank)
 	return 0
 end
 
+function Compat.GetItemIconByID(itemID)
+	if type(itemID) ~= "number" or itemID <= 0 then
+		return nil
+	end
+	if _G.C_Item and _G.C_Item.GetItemIconByID then
+		return Compat.SafeCall(_G.C_Item.GetItemIconByID, nil, itemID)
+	end
+	return nil
+end
+
+function Compat.GetMoney()
+	return Compat.SafeCall(_G.GetMoney, 0) or 0
+end
+
+function Compat.GetNumMerchantItems()
+	return Compat.SafeCall(_G.GetMerchantNumItems, 0) or 0
+end
+
+function Compat.GetMerchantItemID(index)
+	if type(index) ~= "number" or index < 1 then
+		return nil
+	end
+	return Compat.SafeCall(_G.GetMerchantItemID, nil, index)
+end
+
+function Compat.GetMerchantItemMaxStack(index)
+	if type(index) ~= "number" or index < 1 then
+		return 20
+	end
+	local stack = Compat.SafeCall(_G.GetMerchantItemMaxStack, 20, index)
+	if type(stack) ~= "number" or stack < 1 then
+		return 20
+	end
+	return stack
+end
+
+function Compat.GetMerchantItemInfo(index)
+	if type(index) ~= "number" or index < 1 then
+		return nil
+	end
+	if _G.C_MerchantFrame and _G.C_MerchantFrame.GetItemInfo then
+		local info = Compat.SafeCall(_G.C_MerchantFrame.GetItemInfo, nil, index)
+		if type(info) == "table" then
+			return {
+				name = Compat.SafeRead(info.name, nil),
+				texture = Compat.SafeRead(info.texture, nil),
+				price = Compat.SafeRead(info.price, 0),
+				stackCount = Compat.SafeRead(info.stackCount, 1),
+				numAvailable = Compat.SafeRead(info.numAvailable, -1),
+				isUsable = Compat.SafeRead(info.isUsable, true),
+			}
+		end
+	elseif _G.GetMerchantItemInfo then
+		local ok, name, texture, price, stackCount, numAvailable, isUsable = pcall(_G.GetMerchantItemInfo, index)
+		if ok and not Compat.IsSecret(name) and name then
+			return {
+				name = name,
+				texture = Compat.SafeRead(texture, nil),
+				price = Compat.SafeRead(price, 0),
+				stackCount = Compat.SafeRead(stackCount, 1),
+				numAvailable = Compat.SafeRead(numAvailable, -1),
+				isUsable = Compat.SafeRead(isUsable, true),
+			}
+		end
+	end
+	return nil
+end
+
+function Compat.BuyMerchantItem(index, quantity)
+	if type(index) ~= "number" or index < 1 or type(quantity) ~= "number" or quantity < 1 then
+		return false
+	end
+	if _G.BuyMerchantItem then
+		local ok = pcall(_G.BuyMerchantItem, index, quantity)
+		return ok and true or false
+	end
+	return false
+end
+
 -- Auras (Modern C_UnitAuras + Midnight Secret-Value safety)
 
 function Compat.GetAuraDataByIndex(unit, index, filter)

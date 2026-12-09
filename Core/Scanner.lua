@@ -1358,8 +1358,10 @@ function Scanner:EvaluateDuty(duty, roster, options)
 	local lowReagent = false
 	if duty.reagentItemID then
 		reagentCount = Compat.GetItemCount(duty.reagentItemID)
-		local lowThresh = (fam and fam.reagentLowThreshold) or 20
-		lowReagent = (reagentCount < lowThresh)
+		local lowThresh = (LBB.Reagents and LBB.Reagents.GetWarnThreshold and LBB.Reagents:GetWarnThreshold(duty.reagentItemID))
+			or (fam and fam.reagentLowThreshold)
+			or 20
+		lowReagent = (lowThresh > 0 and reagentCount < lowThresh)
 	end
 
 	if shortestRemaining == math_huge then

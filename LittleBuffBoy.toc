@@ -22,6 +22,7 @@ Core/Negotiator.lua
 Core/Comms.lua
 Core/Scanner.lua
 Core/Tracking.lua
+Core/Reagents.lua
 UI/Theme.lua
 UI/NativeAuras.lua
 UI/BuffStrip.lua

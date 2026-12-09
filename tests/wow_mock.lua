@@ -57,6 +57,9 @@ function Mock.New()
 		requestedSpellLoads = {},
 		spellInRange = {}, -- [unit] = { [spell] = true/false/nil }
 		itemCounts = {},
+		money = 100000,
+		merchantItems = {},
+		boughtItems = {},
 		loadedAddons = {},
 		registeredPrefixes = {},
 		sentAddonMessages = {},
@@ -134,6 +137,14 @@ function Mock.New()
 
 	function env:SetItemCount(itemID, count)
 		state.itemCounts[itemID] = count
+	end
+
+	function env:SetMoney(copper)
+		state.money = copper or 0
+	end
+
+	function env:SetMerchantItems(list)
+		state.merchantItems = list or {}
 	end
 
 	function env:SetSpellInRange(unit, spell, inRange)
@@ -547,6 +558,14 @@ function Mock.New()
 			GetItemCount = function(itemID)
 				return state.itemCounts[itemID] or 0
 			end,
+			GetItemIconByID = function(itemID)
+				for _, m in ipairs(state.merchantItems) do
+					if m.itemID == itemID and m.texture then
+						return m.texture
+					end
+				end
+				return 134400
+			end,
 			GetItemInfoInstant = function(itemID)
 				for _, eq in pairs(state.equippedItems) do
 					if eq.itemID == itemID then
@@ -556,6 +575,55 @@ function Mock.New()
 				return itemID, "Weapon", "SubType", "INVTYPE_WEAPON", 134400, 2, 0
 			end,
 		}
+
+		_G.GetMoney = function()
+			return state.money or 0
+		end
+		_G.GetMerchantNumItems = function()
+			return #state.merchantItems
+		end
+		_G.GetMerchantItemID = function(index)
+			local m = state.merchantItems[index]
+			return m and m.itemID or nil
+		end
+		_G.GetMerchantItemMaxStack = function(index)
+			local m = state.merchantItems[index]
+			return (m and m.maxStack) or 20
+		end
+		_G.C_MerchantFrame = {
+			GetItemInfo = function(index)
+				local m = state.merchantItems[index]
+				if not m then
+					return nil
+				end
+				return {
+					name = m.name or ("Item_" .. tostring(m.itemID)),
+					texture = m.texture or 134400,
+					price = m.price or 0,
+					stackCount = m.stackCount or 1,
+					numAvailable = m.numAvailable or -1,
+					isUsable = true,
+				}
+			end,
+		}
+		_G.BuyMerchantItem = function(index, quantity)
+			local m = state.merchantItems[index]
+			if not m then
+				return
+			end
+			local qty = quantity or m.stackCount or 1
+			if qty <= 0 then
+				return
+			end
+			local unitPrice = (m.price or 0) / math.max(1, m.stackCount or 1)
+			local cost = math.floor((unitPrice * qty) + 0.5)
+			if (state.money or 0) < cost then
+				return
+			end
+			state.money = (state.money or 0) - cost
+			state.itemCounts[m.itemID] = (state.itemCounts[m.itemID] or 0) + qty
+			table_insert(state.boughtItems, { index = index, itemID = m.itemID, quantity = qty, gained = qty, cost = cost })
+		end
 
 		_G.C_AddOns = {
 			IsAddOnLoaded = function(name)
@@ -773,6 +841,7 @@ function Mock.New()
 			"Core/Comms.lua",
 			"Core/Scanner.lua",
 			"Core/Tracking.lua",
+			"Core/Reagents.lua",
 		}
 		for _, path in ipairs(coreFiles) do
 			local chunk, err = loadfile(path)

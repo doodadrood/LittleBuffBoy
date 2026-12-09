@@ -13,6 +13,7 @@ local table_sort = table.sort
 local table_concat = table.concat
 
 ReminderPill.trackPill = nil
+ReminderPill.reagentPill = nil
 ReminderPill.protPill = nil
 ReminderPill.nudgeFrame = nil
 ReminderPill.nudgeLines = {}
@@ -121,6 +122,110 @@ function ReminderPill:UpdateTrackingPill(status)
 		self.trackPill:Show()
 	else
 		self.trackPill:Hide()
+	end
+end
+
+-- =========================================================================
+-- 1a. Low-Reagent Toast Pill (re-uses Tracking Pill dark-slate style)
+-- =========================================================================
+
+function ReminderPill:InitReagentPill()
+	if self.reagentPill then
+		return self.reagentPill
+	end
+	local Theme = LBB.Theme
+	local pill = _G.CreateFrame("Button", "LittleBuffBoyReagentPill", _G.UIParent)
+	pill:SetSize(260, 30)
+	restoreFramePos(pill, "reagentPillPos", "TOP", 0, -126)
+	pill:SetMovable(true)
+	pill:SetClampedToScreen(true)
+	pill:EnableMouse(true)
+	pill:RegisterForDrag("LeftButton")
+	pill:RegisterForClicks("LeftButtonUp")
+	Theme.ApplyPanel(pill, Theme.Colors.panel, Theme.Colors.warn)
+
+	pill:SetScript("OnDragStart", function(self)
+		if _G.IsShiftKeyDown and _G.IsShiftKeyDown() then
+			self:StartMoving()
+		end
+	end)
+	pill:SetScript("OnDragStop", function(self)
+		self:StopMovingOrSizing()
+		saveFramePos(self, "reagentPillPos")
+	end)
+
+	local icon = pill:CreateTexture(nil, "ARTWORK")
+	icon:SetSize(20, 20)
+	icon:SetPoint("LEFT", pill, "LEFT", 6, 0)
+	icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	pill._icon = icon
+
+	local label = Theme.CreateFontString(pill, 11, "LEFT", Theme.Colors.text)
+	label:SetPoint("LEFT", icon, "RIGHT", 6, 0)
+	label:SetPoint("RIGHT", pill, "RIGHT", -24, 0)
+	label:SetText("Low Reagents")
+	pill._label = label
+
+	local closeBtn = Theme.CreateButton(pill, "x", 18, 18, function()
+		if LBB.Reagents then
+			LBB.Reagents:Dismiss()
+		end
+		pill:Hide()
+	end)
+	closeBtn:SetPoint("RIGHT", pill, "RIGHT", -5, 0)
+	closeBtn._tooltipText = "Dismiss until count drops further, revive, or Ready Check"
+
+	pill:SetScript("OnClick", function()
+		if LBB.MatrixFrame then
+			LBB.MatrixFrame:OpenTab("REAGENTS")
+		end
+	end)
+	pill:SetScript("OnEnter", function(selfBtn)
+		Theme.SetBorderColor(selfBtn, Theme.Colors.accent)
+		if _G.GameTooltip then
+			_G.GameTooltip:SetOwner(selfBtn, "ANCHOR_BOTTOM")
+			_G.GameTooltip:ClearLines()
+			_G.GameTooltip:AddLine("Low Reagents", 0.98, 0.72, 0.18)
+			local st = LBB.Reagents and LBB.Reagents:GetStatus()
+			if st and st.lowItems then
+				for _, entry in ipairs(st.lowItems) do
+					_G.GameTooltip:AddDoubleLine(entry.name, string.format("%d / %d", entry.count, entry.warnBelow), 0.93, 0.95, 0.98, 0.98, 0.72, 0.18)
+				end
+			end
+			_G.GameTooltip:AddLine("Click to open Reagents tab. Shift+Drag to move.", 0.7, 0.75, 0.82)
+			_G.GameTooltip:Show()
+		end
+	end)
+	pill:SetScript("OnLeave", function(selfBtn)
+		Theme.SetBorderColor(selfBtn, Theme.Colors.warn)
+		if _G.GameTooltip then _G.GameTooltip:Hide() end
+	end)
+
+	pill:Hide()
+	self.reagentPill = pill
+	return pill
+end
+
+function ReminderPill:UpdateReagentPill(status)
+	if not self.reagentPill then
+		self:InitReagentPill()
+	end
+	status = status or (LBB.Reagents and LBB.Reagents:GetStatus())
+	if status and status.needsWarning and status.lowItems and #status.lowItems > 0 then
+		local first = status.lowItems[1]
+		if first.icon then
+			self.reagentPill._icon:SetTexture(first.icon)
+		end
+		local txt
+		if #status.lowItems == 1 then
+			txt = string.format("Low: %s (%d/%d)", first.name, first.count, first.warnBelow)
+		else
+			txt = string.format("Low: %s (%d) +%d more", first.name, first.count, #status.lowItems - 1)
+		end
+		self.reagentPill._label:SetText(txt)
+		self.reagentPill:Show()
+	else
+		self.reagentPill:Hide()
 	end
 end
 
@@ -708,6 +813,16 @@ function ReminderPill:RefreshNudgeBar()
 		table_insert(lines, "|cff34d399Your Consumables:|r All active")
 	end
 
+	-- 2b. Low Reagents
+	local reagentStatus = LBB.Reagents and LBB.Reagents:GetStatus()
+	if reagentStatus and reagentStatus.lowItems and #reagentStatus.lowItems > 0 then
+		local rParts = {}
+		for _, entry in ipairs(reagentStatus.lowItems) do
+			table_insert(rParts, string.format("%s (%d/%d)", entry.name, entry.count, entry.warnBelow))
+		end
+		table_insert(lines, "|cfffbbf24Low Reagents:|r " .. table_concat(rParts, ", "))
+	end
+
 	-- 3. Missing Raid Buffs grouped by caster
 	local casterNames = {}
 	for cName in pairs(report.missingByCaster) do
@@ -749,8 +864,10 @@ function ReminderPill:ShowNudgeBar(onlyIfMissing)
 	local report = self:RefreshNudgeBar()
 	local trackStatus = LBB.Tracking:GetStatus()
 	local pc = report.playerConsumables or {}
+	local reagentStatus = LBB.Reagents and LBB.Reagents:GetStatus()
 	local hasIssue = (report.totalMissingBuffs > 0)
 		or (trackStatus.hasPreferred and not trackStatus.isActive)
+		or (reagentStatus and reagentStatus.lowCount and reagentStatus.lowCount > 0)
 		or (not pc.WELL_FED or not pc.FLASK_ELIXIR or not pc.WEAPON_OIL)
 
 	if onlyIfMissing and not hasIssue then
@@ -776,9 +893,15 @@ end
 
 function ReminderPill:Init()
 	self:InitTrackPill()
+	self:InitReagentPill()
 	self:InitProtPill()
 	self:InitNudgeBar()
 	LBB.Tracking:OnStatusChanged(function(status)
 		self:UpdateTrackingPill(status)
 	end)
+	if LBB.Reagents then
+		LBB.Reagents:OnStatusChanged(function(status)
+			self:UpdateReagentPill(status)
+		end)
+	end
 end
