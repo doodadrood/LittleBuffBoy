@@ -66,15 +66,22 @@ function RaidIndicators:UpdateFrame(frame)
 		hideAllPips(frame)
 		return
 	end
-	local unitName = Compat.GetFullUnitName(unit)
-	local unitInfo = (unitName and LBB.Assignments.rosterByName[unitName]) or LBB.Assignments.rosterByUnit[unit]
+	local unitInfo = LBB.Assignments.rosterByUnit[unit]
+	if not unitInfo and (unit == "player" or unit:match("^party%d+$") or unit:match("^raid%d+$")) then
+		local unitName = Compat.GetFullUnitName(unit)
+		unitInfo = unitName and LBB.Assignments.rosterByName[unitName] or nil
+	end
+	if not unitInfo then
+		hideAllPips(frame)
+		return
+	end
 	if Compat.UnitIsDeadOrGhost(unit) then
 		-- Notify Scanner of death so a mid-combat Battle Rez triggers a critical missing-buff pip
 		LBB.Scanner:ScanUnit(unit, unitInfo)
 		hideAllPips(frame)
 		return
 	end
-	if not Compat.UnitIsConnected(unit) or not unitInfo then
+	if not Compat.UnitIsConnected(unit) then
 		hideAllPips(frame)
 		return
 	end
@@ -147,10 +154,16 @@ function RaidIndicators:UpdateFrame(frame)
 end
 
 function RaidIndicators:RefreshAll()
+	if LBB.Scanner then
+		LBB.Scanner:BeginScanBatch()
+	end
 	for frame in pairs(self.trackedFrames) do
 		if frame.IsShown and frame:IsShown() then
 			self:UpdateFrame(frame)
 		end
+	end
+	if LBB.Scanner then
+		LBB.Scanner:EndScanBatch()
 	end
 end
 

@@ -797,6 +797,7 @@ function BuffStrip:Refresh()
 	local Compat = LBB.Compat
 	local Theme = LBB.Theme
 	local inCombat = Compat.InCombat()
+	LBB.Scanner:BeginScanBatch()
 
 	local vec = LBB.Capabilities:GetPlayerVector()
 	local playerName = vec and vec.name or Compat.GetFullUnitName("player")
@@ -833,7 +834,7 @@ function BuffStrip:Refresh()
 	end
 
 	-- Update dedicated Smart Auto-Buff tile & keybinding target
-	local autoAction = LBB.Scanner:GetBestAutoBuffAction(filtered, LBB.Assignments.roster)
+	local autoAction = LBB.Scanner:GetBestAutoBuffAction(filtered, LBB.Assignments.roster, nil, evalsByIdx)
 	self.lastAutoAction = autoAction
 	local showAuto = (LBB.DB == nil or LBB.DB.showAutoBuffTile ~= false) and (#filtered > 0)
 	local slotOffset = 0
@@ -1068,4 +1069,5 @@ function BuffStrip:Refresh()
 	end)
 
 	self:ApplyHealthyVisibility()
+	LBB.Scanner:EndScanBatch()
 end

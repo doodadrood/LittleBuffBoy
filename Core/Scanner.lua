@@ -24,6 +24,11 @@ Scanner.backoffTargets = {}
 Scanner.lastAttempt = nil
 Scanner.pendingCast = nil
 Scanner.pendingSecretSuccess = nil
+Scanner._batchDepth = 0
+Scanner._batchCache = nil
+Scanner._batchWeaponChecked = nil
+
+local consumableNameCache = {}
 
 function Scanner:Reset()
 	self.auraCache = {}
@@ -31,6 +36,28 @@ function Scanner:Reset()
 	self.lastAttempt = nil
 	self.pendingCast = nil
 	self.pendingSecretSuccess = nil
+	self._batchDepth = 0
+	self._batchCache = nil
+	self._batchWeaponChecked = nil
+	consumableNameCache = {}
+end
+
+function Scanner:BeginScanBatch()
+	self._batchDepth = (self._batchDepth or 0) + 1
+	if self._batchDepth == 1 then
+		self._batchCache = {}
+		self._batchWeaponChecked = {}
+	end
+end
+
+function Scanner:EndScanBatch()
+	if (self._batchDepth or 0) <= 1 then
+		self._batchDepth = 0
+		self._batchCache = nil
+		self._batchWeaponChecked = nil
+	else
+		self._batchDepth = self._batchDepth - 1
+	end
 end
 
 function Scanner:MarkTargetSkipped(targetKey, duration)
@@ -147,20 +174,35 @@ end
 
 local function matchConsumable(aura)
 	local Catalog = LBB.Catalog
-	for _, cid in ipairs(Catalog.CONSUMABLE_ORDER) do
-		local def = Catalog.CONSUMABLES[cid]
-		if def and not def.usesWeaponEnchantAPI then
-			if aura.spellId and def.spellIDs and def.spellIDs[aura.spellId] then
-				return cid
-			end
-			if aura.name and def.patterns then
+	if aura.spellId and Catalog.CONSUMABLE_SPELL_ID_TO_ID then
+		local byId = Catalog.CONSUMABLE_SPELL_ID_TO_ID[aura.spellId]
+		if byId then
+			return byId
+		end
+	end
+	local auraName = aura.name
+	if auraName then
+		local cached = consumableNameCache[auraName]
+		if cached ~= nil then
+			return cached or nil
+		end
+		local matched = nil
+		for _, cid in ipairs(Catalog.CONSUMABLE_ORDER) do
+			local def = Catalog.CONSUMABLES[cid]
+			if def and not def.usesWeaponEnchantAPI and def.patterns then
 				for _, pat in ipairs(def.patterns) do
-					if aura.name:find(pat) then
-						return cid
+					if auraName:find(pat) then
+						matched = cid
+						break
 					end
+				end
+				if matched then
+					break
 				end
 			end
 		end
+		consumableNameCache[auraName] = matched or false
+		return matched
 	end
 	return nil
 end
@@ -189,27 +231,17 @@ local function matchTotemOrAura(aura)
 			return nil, nil, nil, nil, "SEAL_" .. aura.name:upper():gsub("[^A-Z0-9]+", "_")
 		end
 	end
-	-- Paladin Auras
-	for aid, def in ipairs(Catalog.PALADIN_AURAS) do
-		if aura.name == def.name then
-			return nil, aid, nil, nil, nil
-		end
-		for _, sid in ipairs(def.ranks) do
-			if aura.spellId == sid then
-				return nil, aid, nil, nil, nil
-			end
-		end
+	-- Paladin Auras (O(1))
+	local palAuraID = (aura.name and Catalog.PALADIN_AURA_BY_NAME and Catalog.PALADIN_AURA_BY_NAME[aura.name])
+		or (aura.spellId and Catalog.PALADIN_AURA_BY_SPELL_ID and Catalog.PALADIN_AURA_BY_SPELL_ID[aura.spellId])
+	if palAuraID then
+		return nil, palAuraID, nil, nil, nil
 	end
-	-- Shaman Totems
-	for tid, def in pairs(Catalog.TOTEM_BY_ID) do
-		if aura.name == def.auraName or aura.name == def.name then
-			return nil, nil, tid, nil, nil
-		end
-		for _, sid in ipairs(def.ranks) do
-			if aura.spellId == sid then
-				return nil, nil, tid, nil, nil
-			end
-		end
+	-- Shaman Totems (O(1))
+	local totemID = (aura.name and Catalog.TOTEM_BY_AURA_NAME and Catalog.TOTEM_BY_AURA_NAME[aura.name])
+		or (aura.spellId and Catalog.TOTEM_BY_SPELL_ID and Catalog.TOTEM_BY_SPELL_ID[aura.spellId])
+	if totemID then
+		return nil, nil, totemID, nil, nil
 	end
 	return nil, nil, nil, nil, nil
 end
@@ -283,6 +315,11 @@ function Scanner:ApplyOptimisticCast(sid, sName, hintUnit, hintTargetName)
 
 	if not sid and (not sName or sName == "") then
 		return false
+	end
+
+	if self._batchCache then
+		self._batchCache = {}
+		self._batchWeaponChecked = {}
 	end
 
 	local rosterByUnit = (LBB.Assignments and LBB.Assignments.rosterByUnit) or {}
@@ -551,6 +588,13 @@ function Scanner:ScanUnit(unit, unitInfo)
 	local inCombat = Compat.InCombat()
 	local key = unitCacheKey(unit, unitInfo)
 
+	if self._batchCache then
+		local cached = self._batchCache[key]
+		if cached and (unit ~= "player" or (self._batchWeaponChecked and self._batchWeaponChecked[key])) then
+			return cached
+		end
+	end
+
 	local cache = self:EnsureUnitCache(unit, unitInfo)
 
 	local isDead = Compat.UnitIsDeadOrGhost(unit)
@@ -564,7 +608,7 @@ function Scanner:ScanUnit(unit, unitInfo)
 		cache.totems = {}
 		cache.wasDead = true
 		cache.battleRezzed = false
-		return {
+		local result = {
 			unit = unit,
 			families = {},
 			paladinAuras = {},
@@ -578,6 +622,13 @@ function Scanner:ScanUnit(unit, unitInfo)
 			battleRezzed = false,
 			isDead = true,
 		}
+		if self._batchCache then
+			self._batchCache[key] = result
+			if unit == "player" and self._batchWeaponChecked then
+				self._batchWeaponChecked[key] = true
+			end
+		end
+		return result
 	elseif cache.wasDead then
 		-- Unit transitioned from dead -> alive (e.g. Battle Rez or Rebirth!)
 		cache.wasDead = false
@@ -783,7 +834,7 @@ function Scanner:ScanUnit(unit, unitInfo)
 		if next(foundFamilies) ~= nil then
 			cache.battleRezzed = false
 		end
-		return {
+		local result = {
 			unit = unit,
 			families = foundFamilies,
 			paladinAuras = foundAuras,
@@ -797,6 +848,13 @@ function Scanner:ScanUnit(unit, unitInfo)
 			battleRezzed = cache.battleRezzed,
 			unbuffable = spiritOfRedemption,
 		}
+		if self._batchCache then
+			self._batchCache[key] = result
+			if unit == "player" and self._batchWeaponChecked then
+				self._batchWeaponChecked[key] = true
+			end
+		end
+		return result
 	end
 
 	-- Combat restricted fallback: merge any readable auras with pre-combat cached entries that have not expired
@@ -880,7 +938,7 @@ function Scanner:ScanUnit(unit, unitInfo)
 		mergedTotems[tid] = v
 	end
 
-	return {
+	local result = {
 		unit = unit,
 		families = mergedFamilies,
 		paladinAuras = mergedAuras,
@@ -893,6 +951,13 @@ function Scanner:ScanUnit(unit, unitInfo)
 		restricted = true,
 		battleRezzed = cache.battleRezzed,
 	}
+	if self._batchCache then
+		self._batchCache[key] = result
+		if unit == "player" and self._batchWeaponChecked then
+			self._batchWeaponChecked[key] = true
+		end
+	end
+	return result
 end
 
 function Scanner:GetRemainingSeconds(auraEntry, now)
@@ -1481,7 +1546,7 @@ end
 
 -- Pick the single highest-priority next action across ALL of a player's active duties
 -- (Powers the one-click Smart Buff tile & WoW Keybinding in Bindings.xml)
-function Scanner:GetBestAutoBuffAction(duties, roster, options)
+function Scanner:GetBestAutoBuffAction(duties, roster, options, precomputedEvals)
 	local totalMissing = 0
 	local totalExpiring = 0
 	local totalInRangeNeed = 0
@@ -1494,8 +1559,8 @@ function Scanner:GetBestAutoBuffAction(duties, roster, options)
 	local fallbackEval = nil
 	local allEvals = {}
 
-	for _, duty in ipairs(duties or {}) do
-		local eval = self:EvaluateDuty(duty, roster, options)
+	for i, duty in ipairs(duties or {}) do
+		local eval = (precomputedEvals and precomputedEvals[i]) or self:EvaluateDuty(duty, roster, options)
 		if eval.totalEligible > 0 then
 			if not fallbackEval then
 				fallbackEval = eval
@@ -1728,6 +1793,7 @@ end
 function Scanner:BuildReadinessReport(roster, assignments)
 	local Catalog = LBB.Catalog
 	local Compat = LBB.Compat
+	self:BeginScanBatch()
 	local report = {
 		missingByCaster = {}, -- [casterName] = { { familyName, missingCount, totalCount } }
 		consumables = {},     -- [memberName] = { WELL_FED = bool, FLASK_ELIXIR = bool, WEAPON_OIL = bool }
@@ -1801,5 +1867,6 @@ function Scanner:BuildReadinessReport(roster, assignments)
 		end
 	end
 
+	self:EndScanBatch()
 	return report
 end

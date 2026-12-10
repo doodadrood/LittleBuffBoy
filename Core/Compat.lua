@@ -29,6 +29,9 @@ local function isValidSpellArg(spell)
 end
 
 function Compat.IsSecret(val)
+	if val == nil then
+		return false
+	end
 	local fn = _G.issecretvalue
 	if fn then
 		local ok, res = pcall(fn, val)
@@ -335,6 +338,27 @@ end
 
 -- Auras (Modern C_UnitAuras + Midnight Secret-Value safety)
 
+local function rawField(tbl, key)
+	return tbl[key]
+end
+
+local function readAuraField(raw, fieldName, default, isSec)
+	local okField, val = pcall(rawField, raw, fieldName)
+	if not okField then
+		return default, true
+	end
+	if val ~= nil and isSec then
+		local okSec, sec = pcall(isSec, val)
+		if okSec and sec then
+			return default, true
+		end
+	end
+	if val == nil then
+		return default, false
+	end
+	return val, false
+end
+
 function Compat.GetAuraDataByIndex(unit, index, filter)
 	if type(unit) ~= "string" or type(index) ~= "number" then
 		return nil, false
@@ -356,30 +380,36 @@ function Compat.GetAuraDataByIndex(unit, index, filter)
 		return nil, true
 	end
 
+	local isSec = _G.issecretvalue
 	local hasSecret = false
-	local function readField(fieldName, default)
-		local okField, val = pcall(function()
-			return raw[fieldName]
-		end)
-		if not okField or Compat.IsSecret(val) then
-			hasSecret = true
-			return default
-		end
-		if val == nil then
-			return default
-		end
-		return val
-	end
-
-	local name = readField("name", nil)
-	local spellId = readField("spellId", nil)
-	local duration = readField("duration", nil)
-	local expirationTime = readField("expirationTime", nil)
-	local applications = readField("applications", 0)
-	local icon = readField("icon", nil)
-	local sourceUnit = readField("sourceUnit", nil)
-	local dispelName = readField("dispelName", nil)
-	local auraInstanceID = readField("auraInstanceID", nil)
+	local wasSec
+	local name
+	name, wasSec = readAuraField(raw, "name", nil, isSec)
+	if wasSec then hasSecret = true end
+	local spellId
+	spellId, wasSec = readAuraField(raw, "spellId", nil, isSec)
+	if wasSec then hasSecret = true end
+	local duration
+	duration, wasSec = readAuraField(raw, "duration", nil, isSec)
+	if wasSec then hasSecret = true end
+	local expirationTime
+	expirationTime, wasSec = readAuraField(raw, "expirationTime", nil, isSec)
+	if wasSec then hasSecret = true end
+	local applications
+	applications, wasSec = readAuraField(raw, "applications", 0, isSec)
+	if wasSec then hasSecret = true end
+	local icon
+	icon, wasSec = readAuraField(raw, "icon", nil, isSec)
+	if wasSec then hasSecret = true end
+	local sourceUnit
+	sourceUnit, wasSec = readAuraField(raw, "sourceUnit", nil, isSec)
+	if wasSec then hasSecret = true end
+	local dispelName
+	dispelName, wasSec = readAuraField(raw, "dispelName", nil, isSec)
+	if wasSec then hasSecret = true end
+	local auraInstanceID
+	auraInstanceID, wasSec = readAuraField(raw, "auraInstanceID", nil, isSec)
+	if wasSec then hasSecret = true end
 
 	return {
 		name = name,

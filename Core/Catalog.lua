@@ -640,6 +640,17 @@ Catalog.PALADIN_AURAS = {
 	[7] = { id = "SANCTITY_AURA",    pallyPowerID = 7, name = "Sanctity Aura",          shortName = "SancA", icon = 135934, ranks = { 20218 }, talentGated = true },
 }
 
+Catalog.PALADIN_AURA_BY_NAME = {}
+Catalog.PALADIN_AURA_BY_SPELL_ID = {}
+for aid, def in ipairs(Catalog.PALADIN_AURAS) do
+	if def.name then
+		Catalog.PALADIN_AURA_BY_NAME[def.name] = aid
+	end
+	for _, sid in ipairs(def.ranks or {}) do
+		Catalog.PALADIN_AURA_BY_SPELL_ID[sid] = aid
+	end
+end
+
 -- Paladin Personal Self-Buffs: Righteous Fury & Seals (including WoW: Forever Seal of Fury)
 Catalog.RIGHTEOUS_FURY = {
 	id = "RIGHTEOUS_FURY",
@@ -968,10 +979,21 @@ Catalog.SHAMAN_TOTEMS = {
 }
 
 Catalog.TOTEM_BY_ID = {}
+Catalog.TOTEM_BY_AURA_NAME = {}
+Catalog.TOTEM_BY_SPELL_ID = {}
 for _, element in ipairs(Catalog.TOTEM_ELEMENTS) do
 	for _, totem in ipairs(Catalog.SHAMAN_TOTEMS[element]) do
 		totem.element = element
 		Catalog.TOTEM_BY_ID[totem.id] = totem
+		if totem.name then
+			Catalog.TOTEM_BY_AURA_NAME[totem.name] = totem.id
+		end
+		if totem.auraName then
+			Catalog.TOTEM_BY_AURA_NAME[totem.auraName] = totem.id
+		end
+		for _, sid in ipairs(totem.ranks or {}) do
+			Catalog.TOTEM_BY_SPELL_ID[sid] = totem.id
+		end
 	end
 end
 
@@ -1044,6 +1066,18 @@ Catalog.CONSUMABLES = {
 }
 
 Catalog.CONSUMABLE_ORDER = { "WELL_FED", "FLASK_ELIXIR", "WEAPON_OIL" }
+
+Catalog.CONSUMABLE_SPELL_ID_TO_ID = {}
+for _, cid in ipairs(Catalog.CONSUMABLE_ORDER) do
+	local def = Catalog.CONSUMABLES[cid]
+	if def and not def.usesWeaponEnchantAPI and def.spellIDs then
+		for sid, enabled in pairs(def.spellIDs) do
+			if enabled then
+				Catalog.CONSUMABLE_SPELL_ID_TO_ID[sid] = cid
+			end
+		end
+	end
+end
 
 -- Universal personal self-buff slots available to any class (e.g. Minimap Tracking)
 Catalog.COMMON_PERSONAL_SLOTS = {

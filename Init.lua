@@ -57,18 +57,46 @@ function LBB:InitDB()
 	self.CharDB = _G.LittleBuffBoyCharDB
 end
 
-function LBB:RefreshUI()
+LBB.AURA_REFRESH_THROTTLE_OOC = 0.15
+LBB.AURA_REFRESH_THROTTLE_COMBAT = 0.5
+LBB._lastAuraRefreshAt = nil
+LBB._pendingAuraRefresh = false
+
+function LBB:RefreshUI(opts)
+	self._pendingAuraRefresh = false
+	if self.Scanner then
+		self.Scanner:BeginScanBatch()
+	end
 	if self.BuffStrip then
 		self.BuffStrip:Refresh()
 	end
 	if self.MatrixFrame and self.MatrixFrame.frame and self.MatrixFrame.frame:IsShown() then
 		self.MatrixFrame:Refresh()
 	end
-	if self.RaidIndicators then
+	if self.RaidIndicators and not (opts and opts.skipRaidIndicators) then
 		self.RaidIndicators:RefreshAll()
 	end
 	if self.Options and self.Options.frame and self.Options.frame:IsShown() then
 		self.Options:Refresh()
+	end
+	if self.Scanner then
+		self.Scanner:EndScanBatch()
+	end
+end
+
+function LBB:ScheduleAuraRefresh()
+	if not self.Assignments or #self.Assignments.roster <= 1 then
+		self:RefreshUI({ skipRaidIndicators = true })
+		return
+	end
+	local now = self.Compat.GetTime()
+	local throttle = self.Compat.InCombat() and self.AURA_REFRESH_THROTTLE_COMBAT or self.AURA_REFRESH_THROTTLE_OOC
+	if not self._lastAuraRefreshAt or (now - self._lastAuraRefreshAt) >= throttle then
+		self._lastAuraRefreshAt = now
+		self._pendingAuraRefresh = false
+		self:RefreshUI({ skipRaidIndicators = true })
+	else
+		self._pendingAuraRefresh = true
 	end
 end
 
@@ -408,6 +436,8 @@ function LBB:OnEvent(event, ...)
 	end
 
 	if event == "PLAYER_ENTERING_WORLD" then
+		self._lastAuraRefreshAt = nil
+		self._pendingAuraRefresh = false
 		if self.MinimapButton then
 			self.MinimapButton:Init()
 		end
@@ -486,7 +516,7 @@ function LBB:OnEvent(event, ...)
 	if event == "UNIT_AURA" then
 		local unit = self.Compat.SafeRead((...), nil)
 		if unit and (unit == "player" or self.Assignments.rosterByUnit[unit]) then
-			self:RefreshUI()
+			self:ScheduleAuraRefresh()
 		end
 		return
 	end
@@ -655,7 +685,7 @@ function LBB:Bootstrap()
 		self:OnEvent(event, ...)
 	end)
 
-	-- Lightweight periodic ticker for outbound comms queue & Buff Strip countdown timers
+	-- Lightweight periodic ticker for outbound comms queue, coalesced aura refreshes & Buff Strip countdown timers
 	local commAccum = 0
 	local uiAccum = 0
 	f:SetScript("OnUpdate", function(_, elapsed)
@@ -666,6 +696,15 @@ function LBB:Bootstrap()
 			commAccum = 0
 			if self.Comms and #self.Comms.sendQueue > 0 then
 				self.Comms:ProcessQueue(self.Compat.GetTime())
+			end
+		end
+		if self._pendingAuraRefresh then
+			local now = self.Compat.GetTime()
+			local throttle = self.Compat.InCombat() and self.AURA_REFRESH_THROTTLE_COMBAT or self.AURA_REFRESH_THROTTLE_OOC
+			if not self._lastAuraRefreshAt or (now - self._lastAuraRefreshAt) >= throttle then
+				self._lastAuraRefreshAt = now
+				self._pendingAuraRefresh = false
+				self:RefreshUI({ skipRaidIndicators = true })
 			end
 		end
 		if uiAccum >= 1.0 then
