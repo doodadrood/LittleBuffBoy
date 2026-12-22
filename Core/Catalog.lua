@@ -896,7 +896,7 @@ Catalog.PALADIN_CLASS_PRIORITIES = {
 	PRIEST  = { "BOW", "BOK", "BOL", "BOSANC" },
 	DRUID   = { "BOW", "BOK", "BOM", "BOL", "BOSANC" },
 	PALADIN = { "BOW", "BOK", "BOM", "BOL", "BOSANC" },
-	HUNTER  = { "BOM", "BOK", "BOW", "BOL", "BOSANC" },
+	HUNTER  = { "BOW", "BOK", "BOL", "BOSANC", "BOM" },
 	MAGE    = { "BOW", "BOK", "BOL", "BOSANC" },
 	WARLOCK = { "BOK", "BOW", "BOL", "BOSANC" },
 	SHAMAN  = { "BOW", "BOK", "BOM", "BOL", "BOSANC" },
@@ -911,7 +911,7 @@ Catalog.PALADIN_ROLE_PRIORITIES = {
 		MELEE_DPS  = { "BOM", "BOK", "BOL", "BOSANC" },
 	},
 	HUNTER = {
-		RANGED_DPS = { "BOM", "BOK", "BOW", "BOL", "BOSANC" },
+		RANGED_DPS = { "BOW", "BOK", "BOL", "BOSANC", "BOM" },
 	},
 	PRIEST = {
 		HEALER     = { "BOW", "BOK", "BOL", "BOSANC" },
@@ -936,7 +936,7 @@ Catalog.PALADIN_ROLE_PRIORITIES = {
 	},
 	SHAMAN = {
 		HEALER     = { "BOW", "BOK", "BOL", "BOSANC" },
-		MELEE_DPS  = { "BOM", "BOK", "BOW", "BOL", "BOSANC" },
+		MELEE_DPS  = { "BOW", "BOK", "BOM", "BOL", "BOSANC" },
 		CASTER_DPS = { "BOW", "BOK", "BOL", "BOSANC" },
 	},
 }

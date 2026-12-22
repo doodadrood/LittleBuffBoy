@@ -87,11 +87,11 @@ describe("Auto-Assign Toggle, Forever Role Priorities, PLPWR Push & Raid Announc
 		setupRaidPaladin(false)
 		LBB:SetAutoAssignEnabled(true, true)
 
-		-- Class-wide assignments: Majority DPS Warriors -> BOM, Mages -> BOW, Hunters -> BOM, Warlocks -> BOK
+		-- Class-wide assignments: Majority DPS Warriors -> BOM, Mages -> BOW, Hunters -> BOW, Warlocks -> BOK
 		assert.are.equal("BOM", LBB.Assignments:GetClassBuff("Uther", "WARRIOR").familyID)
 		assert.are.equal("BOW", LBB.Assignments:GetClassBuff("Uther", "MAGE").familyID)
 		assert.are.equal("BOW", LBB.Assignments:GetClassBuff("Uther", "PRIEST").familyID)
-		assert.are.equal("BOM", LBB.Assignments:GetClassBuff("Uther", "HUNTER").familyID)
+		assert.are.equal("BOW", LBB.Assignments:GetClassBuff("Uther", "HUNTER").familyID)
 		assert.are.equal("BOK", LBB.Assignments:GetClassBuff("Uther", "WARLOCK").familyID)
 
 		-- Minority Tank Warrior automatically receives unlocked BOK override!
